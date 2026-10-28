@@ -1,0 +1,9 @@
+[Unit]
+Description=Conseils ouverts : déploiement de la branche main (si elle a bougé)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=debian
+ExecStart=/home/debian/Sources/conseils-ouverts/deploy/deployer.sh

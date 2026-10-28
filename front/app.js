@@ -1,0 +1,596 @@
+// Front d'exploration des séances (Vue 3 sans étape de compilation).
+// Routes : #/?q=…&type=…  #/seances  #/seance/<id>?t=<ms>&v=<video>  #/deliberation/<numero>
+//          #/deliberations?q=… (ancien #/recherche)  #/elu/<id>
+import { createApp, reactive, computed, watch, ref, nextTick, onMounted, onBeforeUnmount } from
+  "./vendor/vue-3.5.44.esm-browser.prod.js";   // servi par le site (aucun script tiers) ; même adresse que dans index.html
+
+// ── Outils ────────────────────────────────────────────────────────────────────────────
+async function api(path, params = {}) {
+  const query = new URLSearchParams(Object.entries(params).filter(([, v]) => v !== "" && v != null));
+  const r = await fetch(`/api/${path}${query.size ? "?" + query : ""}`);
+  if (!r.ok) throw new Error(`${r.status} ${path}`);
+  return r.json();
+}
+const temps = ms => {
+  const s = Math.max(0, Math.floor((ms || 0) / 1000));
+  return `${Math.floor(s / 3600)}:${String(Math.floor(s % 3600 / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
+};
+const dateFr = iso => iso ? new Date(iso + "T12:00").toLocaleDateString("fr-FR", { day: "numeric", month: "long", year: "numeric" }) : "";
+const NIVEAUX = {
+  1: ["Ordre du jour et vidéo", "Les délibérations et le compte-rendu ne sont pas encore publiés : rapports de l'ordre du jour et vidéo seulement."],
+  2: ["Délibérations publiées", "Le procès-verbal n'est pas encore publié : pas encore de débats détaillés ni de votes nominatifs ; chapitres, moments clés et moments crousti provisoires d'après la transcription."],
+  3: ["Procès-verbal", "Toutes les sources sont publiées : débats, votes (par élu à partir de 2024, par groupe avant), chapitres exacts."],
+};
+const POSITIONS = { pour: "Pour", contre: "Contre", abstention: "Abstention", ne_prend_pas_part: "Ne prend pas part", non_votant: "Non votant" };
+const DIVISION = { consensuel: "Consensuel", majorite_nette: "Majorité nette", clive: "Clivé" };
+const AXES = { communication: "Écho médiatique", symbolique: "Enjeu démocratique", budget: "Enjeu budgétaire" };
+const euros = n => n == null ? "" : n >= 1e6 ? (n / 1e6).toLocaleString("fr-FR", { maximumFractionDigits: 1 }) + " M€"
+  : Math.round(n).toLocaleString("fr-FR") + " €";
+const STATUTS = { adoptee: "Adoptée", rejetee: "Rejetée", retiree: "Retirée" };
+const lienVideo = (seanceId, videoId, ms) => `#/seance/${seanceId}?v=${videoId}&t=${ms}`;
+const nombre = n => (n ?? 0).toLocaleString("fr-FR");
+// Extraits de la recherche plein texte : texte échappé, seuls les <mark> de l'API sont gardés.
+const surligner = s => (s || "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c])
+  .replace(/&lt;(\/?)mark&gt;/g, "<$1mark>");
+
+// ── Routeur ───────────────────────────────────────────────────────────────────────────
+const route = reactive({ nom: "accueil", params: {}, query: {} });
+function lireRoute() {
+  const [chemin, qs] = (location.hash.slice(1) || "/").split("?");
+  const parts = chemin.split("/").filter(Boolean);
+  route.query = Object.fromEntries(new URLSearchParams(qs || ""));
+  route.nom = { recherche: "deliberations" }[parts[0]] || parts[0] || "accueil";   // #/recherche : anciens liens
+  route.params = { id: parts[1] };
+  window.scrollTo(0, 0);
+}
+window.addEventListener("hashchange", lireRoute);
+lireRoute();
+
+// ── Composants communs ────────────────────────────────────────────────────────────────
+const BarreVote = {
+  props: ["s"],
+  computed: {
+    total() { const s = this.s; return (s.pour || 0) + (s.contre || 0) + (s.abstention || 0) + (s.ne_prend_pas_part || 0) || 1; },
+  },
+  template: `<div>
+    <div class="barre" role="img" :aria-label="\`\${s.pour} pour, \${s.contre} contre, \${s.abstention} abstentions\`">
+      <span class="b-pour" :style="{width: 100*s.pour/total+'%'}"></span>
+      <span class="b-contre" :style="{width: 100*s.contre/total+'%'}"></span>
+      <span class="b-abst" :style="{width: 100*s.abstention/total+'%'}"></span>
+      <span class="b-nppv" :style="{width: 100*(s.ne_prend_pas_part||0)/total+'%'}"></span>
+    </div>
+    <div class="legende">
+      <span><i class="b-pour"></i>{{ s.pour }} pour</span><span><i class="b-contre"></i>{{ s.contre }} contre</span>
+      <span><i class="b-abst"></i>{{ s.abstention }} abstention(s)</span>
+      <span v-if="s.ne_prend_pas_part"><i class="b-nppv"></i>{{ s.ne_prend_pas_part }} ne prennent pas part</span>
+      <span v-if="s.non_votant" class="doux">{{ s.non_votant }} non votant(s)</span>
+    </div></div>`,
+};
+
+// ── Accueil : moteur de recherche ─────────────────────────────────────────────────────
+const EXEMPLES = ["zone à faibles émissions", "logement social", "tramway", "collèges", "budget primitif"];
+const ONGLETS = { tout: "Tout", deliberations: "Délibérations", debats: "Débats", videos: "Vidéos" };
+const PAR_PAGE = 20;
+
+const Accueil = {
+  setup() {
+    const saisie = ref(route.query.q || ""), stats = ref(null), res = ref(null), suite = ref(false);
+    const q = computed(() => (route.query.q || "").trim());
+    const onglet = computed(() => ONGLETS[route.query.type] ? route.query.type : "tout");
+    api("v1/statistiques").then(r => stats.value = r).catch(() => {});
+    const lien = (texte, type) => "#/?q=" + encodeURIComponent(texte) + (type && type !== "tout" ? "&type=" + type : "");
+    const chercher = () => { if (saisie.value.trim()) location.hash = lien(saisie.value.trim()); };
+    const charger = async () => {
+      saisie.value = q.value;
+      if (q.value.length < 2) { res.value = null; return; }
+      const t = onglet.value === "tout" ? {} : { type: onglet.value };
+      const r = await api("recherche", { q: q.value, limite: onglet.value === "tout" ? 5 : PAR_PAGE, ...t });
+      // Les totaux de chaque onglet restent affichés quand on n'en regarde qu'un.
+      if (onglet.value !== "tout" && res.value?.q === q.value) r.totaux = { ...res.value.totaux, ...r.totaux };
+      else if (onglet.value !== "tout") r.totaux = (await api("recherche", { q: q.value, limite: 1 })).totaux;
+      res.value = { ...r, q: q.value };
+    };
+    const plus = async () => {
+      suite.value = true;
+      const t = onglet.value;
+      const r = await api("recherche", { q: q.value, type: t, limite: PAR_PAGE, decalage: res.value[t].length });
+      res.value[t].push(...r[t]);
+      suite.value = false;
+    };
+    watch(() => [route.nom, route.query.q, route.query.type], () => route.nom === "accueil" && charger(), { immediate: true });
+    return { saisie, stats, res, q, onglet, suite, lien, chercher, plus, dateFr, temps, nombre, surligner, lienVideo,
+             EXEMPLES, ONGLETS, STATUTS };
+  },
+  template: `<section v-if="!q" class="moteur">
+    <h1 class="marque">Conseils <span>ouverts</span></h1>
+    <p class="accroche">Le moteur de recherche des conseils de la Métropole de Lyon</p>
+    <form class="champ" role="search" @submit.prevent="chercher">
+      <input type="search" v-model="saisie" autofocus placeholder="Un sujet, un lieu, un élu, une citation…" aria-label="Rechercher">
+      <button type="submit">Rechercher</button>
+    </form>
+    <p class="exemples">Par exemple : <a v-for="e in EXEMPLES" :href="lien(e)">{{ e }}</a></p>
+    <p v-if="stats" class="petit doux">{{ stats.seances }} séances, du {{ dateFr(stats.periode[0]) }} au {{ dateFr(stats.periode[1]) }} ·
+      {{ nombre(stats.deliberations) }} délibérations · {{ nombre(stats.prises_de_parole) }} prises de parole · {{ stats.heures_de_video }} h de vidéo</p>
+  </section>
+  <section v-else class="resultats-moteur">
+    <form class="champ compact" role="search" @submit.prevent="chercher">
+      <input type="search" v-model="saisie" aria-label="Rechercher">
+      <button type="submit">Rechercher</button>
+    </form>
+    <div class="onglets" role="tablist">
+      <a v-for="(nom, t) in ONGLETS" :href="lien(q, t)" :class="{actif: onglet===t}" role="tab">{{ nom }}<span
+        v-if="t !== 'tout' && res?.totaux" class="doux"> ({{ nombre(res.totaux[t]) }})</span></a>
+    </div>
+    <p v-if="!res" class="doux">Recherche…</p>
+    <p v-else-if="!Object.values(res.totaux).some(n => n)" class="doux">Aucun résultat pour « {{ q }} ».
+      Essayer moins de mots, ou un autre mot du même sujet.</p>
+    <template v-else><template v-for="t in (onglet === 'tout' ? ['deliberations', 'debats', 'videos'] : [onglet])">
+      <h2 v-if="onglet === 'tout' && res[t]?.length">{{ ONGLETS[t] }}</h2>
+      <div v-for="x in res[t]" class="r">
+        <template v-if="t === 'deliberations'">
+          <div class="r-source">Délibération n° {{ x.numero }} · séance du {{ dateFr(x.date) }}
+            <span v-if="x.thematique_libelle"> · {{ x.thematique_libelle }}</span><span v-if="x.statut"> · {{ STATUTS[x.statut] }}</span></div>
+          <a class="r-titre" :href="'#/deliberation/' + x.numero">{{ x.titre }}</a>
+        </template>
+        <template v-else-if="t === 'debats'">
+          <div class="r-source">Débat · séance du {{ dateFr(x.date) }}<span v-if="x.page_pv"> · procès-verbal p. {{ x.page_pv }}</span></div>
+          <a class="r-titre" :href="x.debut_ms != null ? lienVideo(x.seance_id, x.video_id, x.debut_ms) : '#/seance/' + x.seance_id">
+            {{ x.elu || x.orateur || 'Débat' }}<span v-if="x.debut_ms != null"> · {{ temps(x.debut_ms) }}</span></a>
+          <div class="petit doux">{{ x.section }}</div>
+        </template>
+        <template v-else>
+          <div class="r-source">Vidéo · séance du {{ dateFr(x.date) }}<span v-if="x.partie > 1"> · partie {{ x.partie }}</span></div>
+          <a class="r-titre" :href="lienVideo(x.seance_id, x.video_id, x.debut_ms)">Passage à {{ temps(x.debut_ms) }}</a>
+        </template>
+        <div class="r-extrait" v-html="surligner(x.extrait)"></div>
+      </div>
+      <p v-if="onglet === 'tout' && res.totaux[t] > res[t].length"><a :href="lien(q, t)">Voir les {{ nombre(res.totaux[t]) }} résultats
+        ({{ ONGLETS[t].toLowerCase() }}) →</a></p>
+      <p v-if="onglet !== 'tout' && res.totaux[t] > res[t].length">
+        <button class="bouton" :disabled="suite" @click="plus">Plus de résultats</button></p>
+    </template></template>
+    <p class="petit doux">Les débats viennent des procès-verbaux officiels ; le texte des vidéos est une transcription
+      automatique, sans nom d'orateur. Pour filtrer les délibérations par thème, type d'acte ou vote :
+      <a :href="'#/deliberations?q=' + encodeURIComponent(q)">page Délibérations</a>.</p>
+  </section>`,
+};
+
+// ── Séances ───────────────────────────────────────────────────────────────────────────
+const Seances = {
+  setup() {
+    const seances = ref(null);
+    api("seances").then(r => seances.value = r);
+    return { seances, dateFr, NIVEAUX };
+  },
+  template: `<section>
+    <h1>Les séances du Conseil de la Métropole de Lyon</h1>
+    <p class="doux">Vidéos, délibérations, débats et votes, avec leurs sources. Chaque séance s'enrichit
+      au fil des publications de la Métropole : ordre du jour, puis délibérations, puis procès-verbal.</p>
+    <p v-if="!seances" class="doux">Chargement…</p>
+    <div class="grille">
+      <a v-for="s in seances" :key="s.id" class="carte" :href="'#/seance/' + s.id">
+        <div class="pastille niveau">Niveau {{ s.niveau }} · {{ NIVEAUX[s.niveau][0] }}</div>
+        <h2 style="margin:.5rem 0">{{ s.titre }}</h2>
+        <div class="doux petit">{{ s.nb_deliberations }} délibérations · {{ s.nb_videos }} vidéo(s)
+          <span v-if="s.nb_scrutins"> · {{ s.nb_scrutins }} votes électroniques</span>
+          <span v-if="s.nb_moments_cles"> · {{ s.nb_moments_cles }} moments clés</span>
+          <span v-if="s.nb_moments"> · {{ s.nb_moments }} moments crousti</span></div>
+      </a>
+    </div></section>`,
+};
+
+// ── Séance ────────────────────────────────────────────────────────────────────────────
+const Seance = {
+  components: { BarreVote },
+  setup() {
+    const s = ref(null), texte = ref(null), onglet = ref("chapitres"), video = ref(null), suivre = ref(true);
+    const instant = ref(0), videoId = ref(null), erreur = ref(null);
+    const charger = async id => {
+      try {
+        [s.value, texte.value] = await Promise.all([api(`seances/${id}`), api(`seances/${id}/transcription`)]);
+        videoId.value = Number(route.query.v) || s.value.videos[0]?.id;
+        if (!s.value.chapitres.length) onglet.value = "deliberations";
+        await nextTick();
+        if (route.query.t) aller(Number(route.query.t), videoId.value, false);
+      } catch (e) { erreur.value = e.message; }
+    };
+    const videoCourante = computed(() => s.value?.videos.find(v => v.id === videoId.value));
+    // Sous-titres YouTube : fragments de quelques mots, regroupés par paragraphes d'environ 30 s.
+    const lignes = computed(() => {
+      if (!texte.value) return [];
+      const l = texte.value.lignes.filter(x => x.video_id === videoId.value);
+      if (texte.value.source === "pv") return l;
+      const blocs = [];
+      for (const x of l) {
+        const b = blocs[blocs.length - 1];
+        if (b && x.debut_ms - b.debut_ms < 30000) { b.texte += " " + x.texte; b.fin_ms = x.fin_ms; }
+        else blocs.push({ ...x });
+      }
+      return blocs;
+    });
+    const actif = computed(() => {
+      let k = -1;
+      lignes.value.forEach((x, i) => { if (x.debut_ms <= instant.value) k = i; });
+      return k;
+    });
+    const chapitres = computed(() => (s.value?.chapitres || []).filter(c => c.video_id === videoId.value));
+    const chapitreActif = computed(() => {
+      let k = -1;
+      chapitres.value.forEach((c, i) => { if (c.instant_ms <= instant.value && c.type !== "vote") k = i; });
+      return k;
+    });
+    // Vidéo sans copie sur la plateforme : lecteur YouTube (IFrame API, sans cookies).
+    const ytBox = ref(null);
+    let yt = null, ytTimer = null, ytPending = null;
+    function lecteurYouTube(id) {
+      detruireYouTube();
+      const creer = () => {
+        yt = new YT.Player(ytBox.value, {
+          videoId: id, host: "https://www.youtube-nocookie.com",
+          playerVars: { rel: 0, modestbranding: 1 },
+          events: { onReady: () => { if (ytPending) { const [ms, lecture] = ytPending; ytPending = null; seekYouTube(ms, lecture); } } },
+        });
+        ytTimer = setInterval(() => { if (yt?.getCurrentTime) instant.value = yt.getCurrentTime() * 1000; }, 500);
+      };
+      if (window.YT?.Player) return creer();
+      window.onYouTubeIframeAPIReady = creer;
+      if (!document.getElementById("yt-api")) {
+        const s = Object.assign(document.createElement("script"), { id: "yt-api", src: "https://www.youtube.com/iframe_api" });
+        document.head.appendChild(s);
+      }
+    }
+    function seekYouTube(ms, lecture) {
+      if (!yt?.seekTo) { ytPending = [ms, lecture]; return; }
+      yt.seekTo(ms / 1000, true);
+      if (lecture) yt.playVideo();
+    }
+    function detruireYouTube() {
+      clearInterval(ytTimer);
+      yt?.destroy?.();
+      yt = null;
+    }
+    onBeforeUnmount(detruireYouTube);
+    watch(videoCourante, v => { if (v && !v.url) nextTick(() => lecteurYouTube(v.youtube_id)); else detruireYouTube(); });
+
+    function aller(ms, vid = videoId.value, lecture = true) {
+      videoId.value = vid;
+      nextTick(() => {
+        if (!videoCourante.value?.url) return seekYouTube(ms, lecture);
+        const el = video.value;
+        if (!el) return;
+        const go = () => { el.currentTime = ms / 1000; if (lecture) el.play().catch(() => {}); };
+        el.readyState >= 1 ? go() : el.addEventListener("loadedmetadata", go, { once: true });
+      });
+    }
+    const maj = () => { instant.value = (video.value?.currentTime || 0) * 1000; };
+    watch(actif, k => {
+      if (!suivre.value || k < 0) return;
+      document.getElementById("ligne-" + k)?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    });
+    watch(() => route.params.id, id => id && route.nom === "seance" && charger(id), { immediate: true });
+    return { s, texte, onglet, video, ytBox, suivre, instant, videoId, videoCourante, lignes, actif, chapitres,
+             chapitreActif, erreur, aller, maj, temps, dateFr, NIVEAUX, DIVISION, STATUTS, AXES, euros };
+  },
+  template: `<section v-if="erreur" class="note">Séance introuvable ({{ erreur }}).</section>
+  <section v-else-if="s">
+    <div class="doux petit"><a href="#/seances">Séances</a> › {{ dateFr(s.date) }}</div>
+    <h1>{{ s.titre }}</h1>
+    <div><span class="pastille niveau">Niveau {{ s.niveau }} · {{ NIVEAUX[s.niveau][0] }}</span>
+      <span v-if="s.presences.present" class="pastille neutre">{{ s.presences.present }} présents · {{ s.presences.excuse || 0 }} excusés</span></div>
+    <p class="note">{{ NIVEAUX[s.niveau][1] }}</p>
+    <div class="seance">
+      <div>
+        <div v-if="videoCourante">
+          <video v-if="videoCourante.url" ref="video" :src="videoCourante.url" controls preload="metadata" @timeupdate="maj" @seeked="maj"></video>
+          <div v-else class="youtube"><div ref="ytBox"></div></div>
+          <div class="doux petit">
+            <span v-if="s.videos.length > 1">
+              <select v-model="videoId"><option v-for="v in s.videos" :value="v.id">Partie {{ v.partie }}</option></select> ·
+            </span>
+            Vidéo : {{ !videoCourante.url ? 'lue depuis YouTube (pas encore de copie sur la plateforme)'
+              : videoCourante.origine === 'enregistrement' ? 'enregistrée en direct par la plateforme' : 'copie de la vidéo YouTube' }}
+            · <a :href="videoCourante.youtube" target="_blank" rel="noopener">page YouTube</a>
+            <span v-if="!videoCourante.transcription"> · pas encore de transcription</span>
+          </div>
+        </div>
+        <p v-else class="note">Pas de vidéo pour cette séance.</p>
+        <div class="onglets" role="tablist">
+          <button :class="{actif: onglet==='chapitres'}" @click="onglet='chapitres'">
+            Chapitres{{ s.chapitres_exacts ? '' : ' provisoires' }} ({{ chapitres.length }})</button>
+          <button v-if="s.moments_cles.length" :class="{actif: onglet==='cles'}" @click="onglet='cles'">Moments clés{{ s.moments_cles_provisoires ? ' provisoires' : '' }} ({{ s.moments_cles.length }})</button>
+          <button v-if="s.moments.length" :class="{actif: onglet==='moments'}" @click="onglet='moments'">Moments crousti{{ s.moments_provisoires ? ' provisoires' : '' }} ({{ s.moments.length }})</button>
+          <button :class="{actif: onglet==='deliberations'}" @click="onglet='deliberations'">Délibérations ({{ s.deliberations.length }})</button>
+          <button :class="{actif: onglet==='documents'}" @click="onglet='documents'">Documents</button>
+        </div>
+        <div v-if="onglet==='chapitres'">
+          <p v-if="!s.chapitres_exacts && chapitres.length" class="doux petit">Chapitres provisoires, repérés dans la
+            transcription (annonces du président) : ils seront remplacés par des chapitres exacts à la publication du procès-verbal.</p>
+          <p v-if="!chapitres.length" class="doux">Pas encore de chapitres : il faut une transcription de la vidéo ou le procès-verbal.</p>
+          <ul class="liste defile">
+            <li v-for="(c, i) in chapitres" :class="{actif: i===chapitreActif}">
+              <button class="temps" @click="aller(c.instant_ms)">{{ temps(c.instant_ms) }}</button>
+              <span :class="{doux: c.type==='vote'}">{{ c.titre }}</span>
+            </li>
+          </ul>
+        </div>
+        <div v-if="onglet==='cles'">
+          <p class="doux petit">Décisions à impact : écho dans la presse locale (au moins 5 articles, ou 3 dont un qui fait
+            état d'un débat ; articles repérés automatiquement d'après leur titre), enjeu démocratique (transparence, pouvoirs de l'exécutif, élus, participation) ou montant
+            engagé parmi les plus élevés (au moins 10 M€, ou l'un des 3 plus gros de la séance).
+            <template v-if="s.moments_cles_provisoires"> Instants provisoires, d'après la transcription : ils seront
+            précisés à la publication du procès-verbal.</template></p>
+          <div v-for="m in s.moments_cles" class="moment cle">
+            <button v-if="m.debut_ms != null" class="temps" @click="aller(m.debut_ms, m.video_id)">{{ temps(m.debut_ms) }}</button>
+            <a :href="'#/deliberation/' + m.numero"><strong>{{ m.titre }}</strong></a>
+            <div class="petit"><span v-for="a in m.axes" class="pastille">{{ AXES[a] }}</span>
+              <span v-if="m.montant" class="doux"> · {{ euros(m.montant) }} engagés</span>
+              <span v-if="m.symbolique" class="doux"> · {{ m.symbolique }}</span></div>
+            <ul v-if="m.articles.length"><li v-for="a in m.articles">{{ dateFr(a.publie_le) }} · {{ a.media }}
+              <span v-if="a.debat" class="pastille neutre">débat</span> :
+              <a :href="a.url" target="_blank" rel="noopener">{{ a.titre }}</a></li></ul>
+          </div>
+        </div>
+        <div v-if="onglet==='moments'">
+          <p v-if="s.moments_provisoires" class="doux petit">Moments provisoires, repérés dans la transcription de la
+            vidéo : propos virulents ou visant quelqu'un dans la salle, recadrages (même vocabulaire pour tous les
+            orateurs : le ton est repéré, jamais les positions). Ils seront remplacés à la publication du procès-verbal,
+            qui note aussi les réactions de la salle et les interruptions.</p>
+          <p v-else class="doux petit">Passages animés repérés dans le procès-verbal : réactions de la salle, interruptions,
+            recadrages par la présidence, et propos virulents ou visant quelqu'un dans la salle (même vocabulaire pour
+            tous les orateurs : le ton est repéré, jamais les positions).</p>
+          <div v-for="m in s.moments" class="moment">
+            <button class="temps" @click="aller(m.debut_ms, m.video_id)">{{ temps(m.debut_ms) }}</button>
+            <strong>{{ m.titre }}</strong>
+            <div class="petit" v-if="m.elus.length">Élus :
+              <span v-for="(e, k) in m.elus"><a :href="'#/elu/' + e.id">{{ e.prenom }} {{ e.nom }}</a><span class="doux" v-if="e.groupe"> ({{ e.groupe }})</span>{{ k < m.elus.length - 1 ? ', ' : '' }}</span></div>
+            <ul><li v-for="x in m.indices">{{ x.page_pv ? 'PV p. ' + x.page_pv : 'Vidéo ' + temps(x.instant_ms) }}<span v-if="x.cible" class="doux"> (vise : {{ x.cible }})</span> : {{ x.texte }}</li></ul>
+          </div>
+        </div>
+        <div v-if="onglet==='deliberations'">
+          <ul class="liste">
+            <li v-for="d in s.deliberations">
+              <button v-if="d.debut_ms != null || d.repere_ms != null" class="temps" @click="aller(d.debut_ms ?? d.repere_ms)">{{ temps(d.debut_ms ?? d.repere_ms) }}</button>
+              <a :href="'#/deliberation/' + d.numero">{{ d.numero }}</a> · {{ d.titre }}
+              <div class="petit doux">
+                <span v-if="d.publication==='ordre_du_jour'" class="pastille neutre">À l'ordre du jour</span>
+                <span v-if="d.thematique_libelle" class="pastille">{{ d.thematique_libelle }}</span>
+                <span v-else-if="d.rubrique">{{ d.rubrique }}</span>
+                <span v-if="d.statut"> · {{ STATUTS[d.statut] }}</span>
+                <span v-if="d.division_libelle" :class="['division', d.division_libelle]"> · {{ DIVISION[d.division_libelle] }}</span>
+              </div>
+            </li>
+          </ul>
+        </div>
+        <div v-if="onglet==='documents'">
+          <ul class="liste">
+            <li v-for="d in s.documents"><a :href="d.url" target="_blank">{{ d.titre }}</a>
+              <span class="doux petit"> · {{ d.nb_pages }} pages · <a :href="d.url_source" target="_blank" rel="noopener">source Agora</a></span></li>
+          </ul>
+          <p v-if="!s.documents.length" class="doux">Aucun document général publié pour l'instant.</p>
+        </div>
+      </div>
+      <aside class="carte">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:.5rem;flex-wrap:wrap">
+          <h2 style="margin:0">Transcription</h2>
+          <label class="petit doux"><input type="checkbox" v-model="suivre"> suivre la vidéo</label>
+        </div>
+        <p class="doux petit" v-if="texte">
+          <template v-if="texte.source==='pv'">Verbatim du procès-verbal, placé dans la vidéo.</template>
+          <template v-else-if="texte.source==='youtube'">Sous-titres automatiques de YouTube (reconnaissance vocale, sans nom d'orateur).</template>
+          <template v-else-if="texte.source && texte.source.startsWith('whisper')">Transcription automatique (Whisper), sans nom d'orateur.</template>
+          <template v-else>Pas encore de transcription pour cette vidéo.</template>
+        </p>
+        <div class="defile transcription">
+          <div v-for="(l, i) in lignes" :id="'ligne-' + i" :class="['ligne', {actif: i===actif}]">
+            <button class="temps" @click="aller(l.debut_ms)">{{ temps(l.debut_ms) }}</button>
+            <span v-if="l.type==='didascalie'" class="didascalie">{{ l.texte }}</span>
+            <template v-else>
+              <span v-if="l.orateur" class="orateur"><a v-if="l.elu_id" :href="'#/elu/' + l.elu_id">{{ l.orateur }}</a><template v-else>{{ l.orateur }}</template>
+                <span class="doux" v-if="l.groupe"> ({{ l.groupe }})</span> :</span>
+              {{ l.texte }}
+              <span v-if="l.page_pv" class="doux petit"> [PV p. {{ l.page_pv }}]</span>
+            </template>
+          </div>
+        </div>
+      </aside>
+    </div>
+  </section>
+  <p v-else class="doux">Chargement…</p>`,
+};
+
+// ── Délibération ──────────────────────────────────────────────────────────────────────
+const Deliberation = {
+  components: { BarreVote },
+  setup() {
+    const d = ref(null), erreur = ref(null);
+    watch(() => route.params.id, async n => {
+      if (!n || route.nom !== "deliberation") return;
+      try { d.value = await api(`deliberations/${n}`); } catch (e) { erreur.value = e.message; }
+    }, { immediate: true });
+    const parGroupe = votes => {
+      const g = {};
+      for (const v of votes) (g[v.groupe || "?"] ??= []).push(v);
+      return g;
+    };
+    return { d, erreur, parGroupe, temps, dateFr, lienVideo, POSITIONS, DIVISION, STATUTS, AXES, euros };
+  },
+  template: `<section v-if="erreur" class="note">Délibération introuvable ({{ erreur }}).</section>
+  <section v-else-if="d">
+    <div class="doux petit"><a href="#/seances">Séances</a> › <a :href="'#/seance/' + d.seance_id">{{ d.seance }}</a> › n° {{ d.numero }}</div>
+    <h1>{{ d.titre }}</h1>
+    <div style="display:flex;gap:.4rem;flex-wrap:wrap">
+      <span v-if="d.publication==='ordre_du_jour'" class="pastille neutre">À l'ordre du jour (pas encore publiée)</span>
+      <span v-if="d.statut" class="pastille neutre">{{ STATUTS[d.statut] }}</span>
+      <span v-for="t in d.thematiques" :class="['pastille', {neutre: !t.principale}]">{{ t.libelle }}</span>
+      <span v-if="d.type_acte_libelle" class="pastille neutre">{{ d.type_acte_libelle }}</span>
+    </div>
+    <div class="grille fiche" style="margin-top:1rem">
+      <div class="carte">
+        <table>
+          <tr v-if="d.commission"><th>Commission</th><td>{{ d.commission }}</td></tr>
+          <tr v-if="d.rubrique"><th>Rubrique de l'ordre du jour</th><td>{{ d.rubrique }}</td></tr>
+          <tr v-if="d.rapporteur"><th>Rapporteur</th><td>
+            <a v-if="d.rapporteur_elu_id" :href="'#/elu/' + d.rapporteur_elu_id">{{ d.rapporteur_elu || d.rapporteur }}</a><template v-else>{{ d.rapporteur }}</template></td></tr>
+          <tr v-if="d.communes"><th>Communes</th><td>{{ d.communes }}</td></tr>
+          <tr v-if="d.delegation"><th>Service</th><td>{{ d.delegation }}<span v-if="d.direction"> · {{ d.direction }}</span></td></tr>
+          <tr v-if="d.date_publication"><th>Publication</th><td>{{ dateFr(d.date_publication) }}</td></tr>
+          <tr v-if="d.resultat"><th>Résultat (PV)</th><td>{{ d.resultat }}</td></tr>
+        </table>
+      </div>
+      <div class="carte">
+        <h3 style="margin-top:0">Division</h3>
+        <p v-if="d.division != null"><span :class="['division', d.division_libelle]">{{ DIVISION[d.division_libelle] }}</span>
+          <span class="doux"> · score {{ d.division.toFixed(2) }}</span></p>
+        <p v-else-if="d.division_base==='sans_decompte'" class="doux">Opposition déclarée à main levée, sans décompte des voix.</p>
+        <p v-else class="doux">Pas encore connue (procès-verbal non publié).</p>
+        <p class="doux petit">1 : tous les votants dans le même sens ; 0 : autant de « pour » que de contre, abstentions et refus de vote.</p>
+        <template v-if="d.impact">
+          <h3>Impact</h3>
+          <p v-if="d.impact.axes.length"><span v-for="a in d.impact.axes" class="pastille">{{ AXES[a] }}</span></p>
+          <p v-if="d.impact.montant">Montant engagé : <strong>{{ euros(d.impact.montant) }}</strong>
+            <span class="doux petit"><br>« {{ d.impact.montant_extrait }} »</span></p>
+          <p v-if="d.impact.symbolique">Enjeu démocratique : {{ d.impact.symbolique }}</p>
+          <p class="petit">Presse locale : {{ d.articles.length }} article(s)<span v-if="d.impact.debat_presse">, dont au moins un fait état d'un débat</span>.</p>
+          <ul v-if="d.articles.length" class="liste petit"><li v-for="a in d.articles">{{ dateFr(a.publie_le) }} · {{ a.media }}
+            <span v-if="a.debat" class="pastille neutre">débat</span> :
+            <a :href="a.url" target="_blank" rel="noopener">{{ a.titre }}</a></li></ul>
+        </template>
+        <h3>Documents</h3>
+        <ul class="liste"><li v-for="doc in d.documents"><a :href="doc.url" target="_blank">{{ doc.titre }}</a>
+          <span class="doux petit"> · <a :href="doc.url_source" target="_blank" rel="noopener">Agora</a></span></li></ul>
+        <p v-if="!d.documents.length" class="doux">Pas encore publiés.</p>
+      </div>
+    </div>
+
+    <h2 v-if="d.scrutins.length">Votes</h2>
+    <div v-for="s in d.scrutins" class="carte" style="margin-bottom:1rem">
+      <strong>{{ s.objet }}</strong>
+      <div class="doux petit">{{ s.resultat }} · {{ s.votants }} votants
+        <span v-if="s.instant_ms != null"> · <a :href="lienVideo(d.seance_id, s.video_id, s.instant_ms)">voir le vote ({{ temps(s.instant_ms) }})</a></span>
+        <span v-if="s.page_pv"> · PV p. {{ s.page_pv }}</span>
+        <span v-if="s.division_libelle" :class="['division', s.division_libelle]"> · {{ DIVISION[s.division_libelle] }}</span></div>
+      <BarreVote :s="s" />
+      <table style="margin-top:.6rem">
+        <tr><th>Groupe</th><th>Position</th><th class="n">Pour</th><th class="n">Contre</th><th class="n">Abst.</th><th class="n">NPPV</th></tr>
+        <tr v-for="g in s.groupes"><td>{{ g.groupe }}</td><td>{{ g.position }}</td><td class="n">{{ g.pour }}</td>
+          <td class="n">{{ g.contre }}</td><td class="n">{{ g.abstention }}</td><td class="n">{{ g.ne_prend_pas_part }}</td></tr>
+      </table>
+      <details v-if="s.votes.length"><summary>Vote de chaque élu ({{ s.votes.length }})</summary>
+        <div v-for="(votes, groupe) in parGroupe(s.votes)"><h3>{{ groupe }}</h3>
+          <span v-for="v in votes" class="petit" style="display:inline-block;margin:0 .8rem .2rem 0">
+            <a :href="'#/elu/' + v.elu_id">{{ v.prenom }} {{ v.nom }}</a> <span :class="'pos-' + v.position">{{ POSITIONS[v.position] }}</span>
+            <span v-if="v.mandataire" class="doux"> (procuration : {{ v.mandataire }})</span>
+            <span v-if="v.source==='ocr'" class="doux" title="Ligne relue par reconnaissance de caractères dans le PV"> *</span></span>
+        </div>
+        <p class="doux petit">* ligne du PV relue par reconnaissance de caractères (le PDF ne la contient qu'en image).</p>
+      </details>
+    </div>
+    <div v-if="d.rectifications.length" class="note"><strong>Demandes de rectification de vote</strong> (pour information, le résultat ne change pas) :
+      <ul><li v-for="r in d.rectifications">{{ r.texte }}</li></ul></div>
+
+    <h2>Débat</h2>
+    <p v-if="!d.debat.length && !d.reperes.length" class="doux">Pas encore disponible (procès-verbal non publié).</p>
+    <div v-if="!d.debat.length && d.reperes.length"><p class="doux petit">En attendant le procès-verbal, annonces repérées dans la transcription :</p>
+      <ul class="liste"><li v-for="r in d.reperes"><a class="temps" :href="lienVideo(d.seance_id, r.video_id, r.instant_ms)">{{ temps(r.instant_ms) }}</a>« {{ r.texte }} »</li></ul></div>
+    <div class="carte transcription" v-if="d.debat.length">
+      <div v-for="l in d.debat" class="ligne">
+        <a v-if="l.debut_ms != null" class="temps" :href="lienVideo(d.seance_id, l.video_id, l.debut_ms)">{{ temps(l.debut_ms) }}</a>
+        <span v-if="l.type==='didascalie'" class="didascalie">{{ l.texte }}</span>
+        <template v-else><span v-if="l.orateur" class="orateur"><a v-if="l.elu_id" :href="'#/elu/' + l.elu_id">{{ l.orateur }}</a><template v-else>{{ l.orateur }}</template> :</span>
+          {{ l.texte }} <span class="doux petit">[PV p. {{ l.page_pv }}]</span></template>
+      </div>
+    </div>
+  </section>
+  <p v-else class="doux">Chargement…</p>`,
+};
+
+// ── Délibérations : liste filtrable ───────────────────────────────────────────────────
+const Deliberations = {
+  setup() {
+    const f = reactive({ q: route.query.q || "", thematique: "", type_acte: "", division: "", seance_id: "" });
+    const refs = ref(null), seances = ref([]), res = ref(null);
+    api("referentiels").then(r => refs.value = r);
+    api("seances").then(r => seances.value = r);
+    const lancer = async () => { res.value = await api("deliberations", { ...f, limite: 100 }); };
+    watch(() => route.query.q, q => { if (route.nom === "deliberations") { f.q = q || ""; lancer(); } });
+    watch(() => [f.thematique, f.type_acte, f.division, f.seance_id], lancer);
+    onMounted(lancer);
+    return { f, refs, seances, res, lancer, surligner, DIVISION, STATUTS };
+  },
+  template: `<section>
+    <h1>Délibérations</h1>
+    <form class="filtres" @submit.prevent="lancer">
+      <input v-model="f.q" placeholder="Mot-clé (ex. vélo, logement social…)" aria-label="Mot-clé">
+      <select v-model="f.thematique" aria-label="Thématique"><option value="">Toutes les thématiques</option>
+        <option v-for="t in refs?.thematiques" :value="t.slug">{{ t.libelle }} ({{ t.nb }})</option></select>
+      <select v-model="f.type_acte" aria-label="Type d'acte"><option value="">Tous les types d'acte</option>
+        <option v-for="t in refs?.types_acte" :value="t.slug">{{ t.libelle }}</option></select>
+      <select v-model="f.division" aria-label="Division"><option value="">Toute division</option>
+        <option value="clive">Clivé</option><option value="majorite_nette">Majorité nette</option><option value="consensuel">Consensuel</option></select>
+      <select v-model="f.seance_id" aria-label="Séance"><option value="">Toutes les séances</option>
+        <option v-for="s in seances" :value="s.id">{{ s.titre }}</option></select>
+      <button type="submit">Rechercher</button>
+    </form>
+    <p v-if="res" class="doux petit">{{ res.total }} délibération(s){{ res.total > res.resultats.length ? ', les ' + res.resultats.length + ' premières affichées' : '' }}.
+      Pour chercher aussi dans les débats et les vidéos : <a href="#/">moteur de recherche</a>.</p>
+    <div v-for="d in res?.resultats" class="resultat">
+      <a :href="'#/deliberation/' + d.numero">{{ d.numero }}</a> · {{ d.titre }}
+      <div class="petit doux">{{ d.seance }}
+        <span v-if="d.thematique_libelle" class="pastille">{{ d.thematique_libelle }}</span>
+        <span v-if="d.statut"> · {{ STATUTS[d.statut] }}</span>
+        <span v-if="d.division_libelle" :class="['division', d.division_libelle]"> · {{ DIVISION[d.division_libelle] }}</span></div>
+      <div v-if="d.extrait" class="extrait" v-html="surligner(d.extrait)"></div>
+    </div>
+  </section>`,
+};
+
+// ── Élu ───────────────────────────────────────────────────────────────────────────────
+const Elu = {
+  setup() {
+    const e = ref(null);
+    watch(() => route.params.id, async id => { if (id && route.nom === "elu") e.value = await api(`elus/${id}`); }, { immediate: true });
+    return { e, temps, dateFr, lienVideo, POSITIONS };
+  },
+  template: `<section v-if="e">
+    <h1>{{ e.civilite }} {{ e.prenom }} {{ e.nom }}</h1>
+    <p class="doux" v-if="e.presences[0]?.groupe">{{ e.presences[0].groupe }}</p>
+    <div class="seance">
+      <div>
+        <h2>Prises de parole ({{ e.interventions.length }})</h2>
+        <div v-for="i in e.interventions" class="resultat">
+          <a v-if="i.debut_ms != null" :href="lienVideo(i.seance_id, i.video_id, i.debut_ms)">{{ dateFr(i.date) }} · {{ temps(i.debut_ms) }}</a>
+          <span v-else class="doux">{{ dateFr(i.date) }}</span> <span class="doux">— {{ i.section }}</span>
+          <div class="extrait">{{ i.texte.slice(0, 400) }}{{ i.texte.length > 400 ? '…' : '' }}</div></div>
+        <p v-if="!e.interventions.length" class="doux">Aucune prise de parole dans les procès-verbaux importés.</p>
+      </div>
+      <aside>
+        <h2>Présences</h2>
+        <ul class="liste"><li v-for="p in e.presences"><a :href="'#/seance/' + p.seance_id">{{ p.titre }}</a> ·
+          {{ p.statut === 'present' ? 'présent(e)' : p.statut === 'excuse' ? 'excusé(e)' : 'absent(e)' }}</li></ul>
+        <h2>Votes ({{ e.votes.length }})</h2>
+        <table><tr v-for="v in e.votes"><td><a v-if="v.numero" :href="'#/deliberation/' + v.numero">{{ v.numero }}</a>
+          <span v-else class="petit">{{ v.objet.slice(0, 40) }}</span></td><td :class="'pos-' + v.position">{{ POSITIONS[v.position] }}</td></tr></table>
+      </aside>
+    </div>
+  </section>`,
+};
+
+// ── Application ───────────────────────────────────────────────────────────────────────
+createApp({
+  components: { Accueil, Seances, Seance, Deliberation, Deliberations, Elu },
+  setup() {
+    const vue = computed(() => ({ seances: "Seances", seance: "Seance", deliberation: "Deliberation",
+      deliberations: "Deliberations", elu: "Elu" })[route.nom] || "Accueil");
+    return { vue, route };
+  },
+  template: `<header class="site">
+      <a class="logo" href="#/">Conseils <span>ouverts</span></a>
+      <nav><a href="#/seances" :class="{actif: route.nom.startsWith('seance')}">Séances</a>
+        <a href="#/deliberations" :class="{actif: route.nom.startsWith('deliberation')}">Délibérations</a></nav>
+    </header>
+    <main><component :is="vue" /></main>
+    <footer class="site">Initiative citoyenne, apolitique et sourcée. Sources : portail Agora de la Métropole de Lyon
+      (délibérations, procès-verbaux), vidéos des séances. Chaque information renvoie à sa source.
+      Données réutilisables : <a href="/documentation/">API publique et serveur MCP</a>.
+      <a href="/mentions-legales.html">Mentions légales</a>.</footer>`,
+}).mount("#app");

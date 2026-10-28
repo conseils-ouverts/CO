@@ -1,0 +1,46 @@
+[Unit]
+Description=Veille et enregistrement des lives YouTube des conseils métropolitains
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+# Dépôt dans ~/Sources/conseils-ouverts de l'utilisateur qui administre le serveur
+# (adapter User et les chemins si ce n'est pas « debian »).
+User=debian
+WorkingDirectory=/home/debian/Sources/conseils-ouverts/enregistrement
+# YouTube change souvent : on met yt-dlp à jour à chaque démarrage (échec toléré).
+ExecStartPre=-/home/debian/Sources/conseils-ouverts/.venv/bin/python -m pip install -q -U yt-dlp[default]
+ExecStart=/home/debian/Sources/conseils-ouverts/.venv/bin/python -m veille_live -c config.toml
+Restart=always
+RestartSec=30
+# Laisse à yt-dlp le temps d'assembler la vidéo en cours à l'arrêt.
+KillSignal=SIGTERM
+TimeoutStopSec=330
+
+# Confinement : yt-dlp lit des pages YouTube et se met à jour tout seul. S'il était compromis,
+# il ne pourrait écrire que là où la veille en a besoin (vidéos, journal, cookies, venv pour
+# la mise à jour), ni toucher au code, à la base, aux clés SSH, ni passer root par sudo.
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=/home/debian/Sources/conseils-ouverts/donnees/enregistrements
+ReadWritePaths=/home/debian/Sources/conseils-ouverts/enregistrement/logs
+ReadWritePaths=/home/debian/Sources/conseils-ouverts/enregistrement/cookies.txt
+ReadWritePaths=/home/debian/Sources/conseils-ouverts/.venv
+# Caches de yt-dlp et de deno hors du dossier personnel (en lecture seule).
+CacheDirectory=veille-live
+Environment=XDG_CACHE_HOME=/var/cache/veille-live DENO_DIR=/var/cache/veille-live/deno
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+RestrictSUIDSGID=true
+LockPersonality=true
+CapabilityBoundingSet=
+
+[Install]
+WantedBy=multi-user.target

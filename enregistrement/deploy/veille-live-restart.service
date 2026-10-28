@@ -1,0 +1,6 @@
+[Unit]
+Description=Redémarre veille-live.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/systemctl restart veille-live.service

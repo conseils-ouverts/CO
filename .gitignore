@@ -1,0 +1,18 @@
+.venv/
+__pycache__/
+.pytest_cache/
+# Réglages locaux de l'assistant de code
+.claude/
+# Plateforme : sources téléchargées, base SQLite et sauvegardes
+donnees/
+# Classements produits sur le serveur (modèle de langue, lexique) : des données, sauvegardées
+# avec la base (deploy/sauvegarde.sh), pas du code.
+classements/modele/
+classements/lexique/
+# Veille des lives : vidéos, journaux, cookies du compte YouTube
+enregistrement/logs/
+enregistrement/cookies.txt
+enregistrement/config.toml
+# Secrets
+.env
+*.env

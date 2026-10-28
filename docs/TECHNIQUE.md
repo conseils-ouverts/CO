@@ -1,0 +1,929 @@
+# Conseils ouverts — documentation technique
+
+Fonctionnement détaillé du projet : flux de traitement, organisation du code, sources, base de
+données. Pour installer, ajouter une séance ou déployer, voir d'abord le [README](../README.md).
+
+Initiative citoyenne pour explorer facilement ce qui se dit et se décide au Conseil de la
+Métropole de Lyon : vidéos des séances, délibérations, procès-verbaux, votes de chaque élu.
+
+Posture : **apolitique, factuelle, pédagogique, sourcée**. Tout contenu produit ou résumé
+par la plateforme renvoie à sa source (page du PV, document Agora, instant de la vidéo).
+
+## Le flux de traitement
+
+### Trois niveaux de publication
+
+Les documents d'une séance arrivent en trois temps. Le flux suit ce rythme : chaque niveau
+complète le précédent, **sans rien effacer de ce qu'il a produit**.
+
+| Niveau | Quand | Publié | Ce que la plateforme peut montrer |
+|---|---|---|---|
+| **1 · Ordre du jour et vidéo** | le jour de la séance | ordre du jour (PDF Agora), vidéo | liste des rapports (rubriques, commissions, services), vidéo ; repères dans la vidéo si elle a un texte horodaté |
+| **2 · Délibérations et compte-rendu** | J+2 environ | délibérations (PDF), annexes, compte-rendu | textes définitifs, date de publication, commission, communes, rapporteur, liste d'appel, chapitres provisoires, moments crousti provisoires |
+| **3 · Procès-verbal** | plusieurs mois après | PV | débats (qui a dit quoi), votes nominatifs, résultats, chapitres exacts, moments crousti |
+
+Ce que « sans rien effacer » veut dire concrètement : un rapport de l'ordre du jour devient
+une délibération publiée (même numéro, titre définitif) ; un champ renseigné au niveau 2
+(commission, rapporteur…) est gardé au niveau 3 ; la liste d'appel des délibérations est
+complétée par le PV (groupe, pouvoir) ; un élu connu par son initiale reçoit son prénom ; les
+repères tirés de la transcription restent à côté des chapitres exacts. La vue SQL
+`seance_niveau` donne le niveau atteint par chaque séance.
+
+```bash
+.venv/bin/python -m traitement niveau 1 2026-09-28     # jour de la séance
+.venv/bin/python -m traitement niveau 2 2026-04-22     # délibérations publiées
+.venv/bin/python -m traitement niveau 3 2025-12-15     # PV publié (équivaut à « tout »)
+```
+
+Relancer un niveau inférieur après un niveau supérieur est sans risque (il ne fait que
+compléter). Cas réels au 28 septembre 2026 : 28/09/2026 au niveau 1 (ordre du jour, vidéo
+privée), 22/04/2026 au niveau 2, 15/12/2025 au niveau 3.
+
+### Les étapes
+
+La veille continue (étape 0) enregistre les lives ; le flux de huit étapes numérotées est
+lancé à la main, à l'un des trois niveaux. Chaque étape lit ce que produisent les précédentes
+(fichiers de la séance, base SQLite), peut être relancée seule et est inscrite dans un
+journal. Une étape réservée à un niveau supérieur est ignorée.
+
+```mermaid
+flowchart LR
+    V["0 · Enregistrement<br/>des lives<br/><small>enregistrement/, en continu</small>"]
+    A[(Agora)] & Y[(YouTube)] & V --> S1["1 · Sources"]
+    S1 -- "fichiers de la séance" --> S2["2 · Import"]
+    S2 --> S3["3 · Procès-verbal<br/><small>niveau 3</small>"]
+    S2 --> S4["4 · Transcription"]
+    S3 --> S4
+    C[/"classements/*.csv"/] --> S5["5 · Classement"]
+    S2 --> S5
+    S4 --> S6["6 · Chapitrage"]
+    S5 --> S6
+    S4 --> S7["7 · Moments crousti<br/><small>niveau 2</small>"]
+    N[(Presse<br/>Google Actualités)] & S2 & S4 --> S8["8 · Moments clés<br/><small>niveau 2</small>"]
+    S3 & S4 & S2 --> S9["9 · Indexation"]
+    S6 & S7 & S8 & S9 --> P["Plateforme<br/><small>api/ et front/</small>"]
+```
+
+| N° | Étape | Dès le niveau | Fichier | Produit |
+|---|---|---|---|---|
+| 0 | Enregistrement des lives | — | `enregistrement/` (programme autonome, serveur) | `donnees/enregistrements/*.mp4` |
+| 1 | Sources | 1 | `etapes/etape_01_sources.py` | niveau 1 : ordre du jour, vidéo (enregistrement de la veille rangé dans la séance, sinon YouTube), sous-titres ; niveau 2 : + délibérations, annexes, CR ; niveau 3 : + PV |
+| 2 | Import | 1 | `etapes/etape_02_import.py` | séance ; rapports de l'ordre du jour ; délibérations publiées, en-tête des PDF, liste d'appel ; documents (texte) ; vidéos |
+| 3 | Procès-verbal | 3 | `etapes/etape_03_proces_verbal.py` | élus, groupes, sections, prises de parole, scrutins, votes nominatifs, rectifications |
+| 4 | Transcription | 1 | `etapes/etape_04_transcription.py` | texte horodaté de la vidéo (`sous_titre`), repères (`repere`) ; niveau 3 : instant de chaque prise de parole (`intervention_video`) |
+| 5 | Classement | 1 | `etapes/etape_05_classement.py` | `classement`, `deliberation_thematique` (depuis `classements/<instance>_<date>.csv`) |
+| 6 | Chapitrage | 1 | `etapes/etape_06_chapitrage.py` | chapitres provisoires (repères) ou exacts (PV) ; `chapitres/*.txt` |
+| 7 | Moments crousti | 2 | `etapes/etape_07_moments.py` | `moment`, `moment_elu` |
+| 8 | Moments clés | 2 | `etapes/etape_08_moments_cles.py` | `article`, `impact`, `moment_cle` ; cache `presse/<numero>-<empreinte>.xml` |
+| 9 | Indexation | 1 | `etapes/etape_09_indexation.py` | index de recherche plein texte (FTS5) |
+
+Une étape qui n'a rien à faire est **ignorée** sans interrompre le flux, en le disant : pas
+de texte pour la vidéo (étape 4), pas de fichier de classement (étape 5), ni PV ni repères
+(étape 6). Une étape en **erreur** arrête le flux.
+
+### Transcription de la vidéo
+
+Le texte horodaté de la vidéo sert aux repères (niveaux 1 et 2) et à la synchronisation avec
+le PV (niveau 3). Il vient, par ordre de préférence :
+
+1. des **sous-titres automatiques de YouTube**, téléchargés à l'étape 1 ;
+2. d'une **transcription Whisper** déjà faite : cache `video/<id>.whisper-small.json` (faite
+   sur le serveur) ou `video/<id>.whisper-large-v3-turbo.json` (archives 2020-2026, voir
+   « Archives » plus bas) ;
+3. d'une transcription locale à faire, **seulement avec l'option `--transcrire`**, et si
+   faster-whisper est installé (`pip install -r requirements-transcription.txt`, ≈ 450 Mo,
+   plus le modèle « small », ≈ 480 Mo).
+
+La transcription locale est indispensable quand la vidéo n'a plus de sous-titres : la
+Métropole rend la vidéo privée **moins d'une minute** après la fin du live (constaté le 28
+septembre 2026), et YouTube ne fournit pas de sous-titres pendant un live ni n'a le temps de
+les générer ensuite. Mesures sur un VPS à 4 vCPU pour une séance de 7 h 30 : modèle « small »
+≈ 1 h 20 (« base » ≈ 30 min) ; sur 10 min de séance, « small » retrouve 46 % des mots du PV
+comme points d'ancrage (sous-titres YouTube : 49 %), avec les mêmes horodatages à 0,1 s près.
+À lancer de préférence la nuit qui suit la séance, sur le serveur où se trouve
+l'enregistrement : `niveau 1 <date> --transcrire`.
+
+### Quand lancer quoi
+
+| Moment | Commande | Résultat |
+|---|---|---|
+| Le jour de la séance | rien : la veille (étape 0) enregistre le live | vidéo dans `donnees/enregistrements/` |
+| Après la séance | `niveau 1 <date> [--transcrire]` | rapports de l'ordre du jour, vidéo, repères si texte |
+| Délibérations publiées (J+2) | `niveau 2 <date>` | délibérations, CR, liste d'appel, chapitres, moments crousti et moments clés provisoires |
+| Classement préparé ou corrigé | `niveau 2 <date> --depuis classement` (ou 3) | thématiques, chapitres par thème, index |
+| PV publié (plusieurs mois après) | `niveau 3 <date>` | débats, votes nominatifs, chapitres exacts, moments (remplacent les provisoires) |
+| Poids des moments ajustés | `etape moments <date>` | moments crousti recalculés |
+| Seuils d'impact ajustés | `etape moments_cles <date>` | moments clés recalculés (presse en cache le jour même) |
+
+`etat <date>` affiche le niveau atteint, la dernière exécution de chaque étape et signale
+celles qui sont antérieures à une étape précédente relancée depuis.
+
+## Organisation du dépôt
+
+```
+conseils-ouverts/
+├── README.md               ce fichier : flux de traitement, sources, schéma de la base
+├── requirements.txt        dépendances Python du flux de traitement
+├── requirements-transcription.txt   transcription locale (facultatif)
+├── alias.sh                alias du projet (veille, traitement, plateforme…), identiques partout
+├── traitement/             le flux de traitement (python -m traitement …)
+│   ├── __main__.py         ligne de commande
+│   ├── flux.py             contexte, enchaînement des étapes, journal
+│   ├── etapes/             une étape par fichier, exécutées dans l'ordre des numéros
+│   │   ├── etape_01_sources.py
+│   │   ├── etape_02_import.py
+│   │   ├── etape_03_proces_verbal.py
+│   │   ├── etape_04_transcription.py
+│   │   ├── etape_05_classement.py
+│   │   ├── etape_06_chapitrage.py
+│   │   ├── etape_07_moments.py
+│   │   ├── etape_08_moments_cles.py
+│   │   └── etape_09_indexation.py
+│   ├── sources/            lecture des sources, sans base de données
+│   │   ├── agora.py        portail Agora : index des séances, page de séance
+│   │   ├── ordre_du_jour.py  ordre du jour : rubriques, commissions, rapports
+│   │   ├── deliberation.py en-tête des PDF de délibération : commission, rapporteur, appel
+│   │   ├── youtube.py      recherche et téléchargement des vidéos, sous-titres
+│   │   └── pv/             procès-verbal
+│   │       ├── lecture.py  repérage des parties du PV, identification des élus
+│   │       ├── debats.py   verbatim : sections, dossiers, prises de parole, résultats
+│   │       ├── votes.py    annexe des votes : tableaux par groupe, votes nominatifs
+│   │       └── noms.py     rapprochement des graphies des noms d'élus
+│   ├── outils/             utilitaires partagés
+│   │   ├── config.py       chemins et réglages
+│   │   ├── db.py           connexion SQLite, schéma, référentiels
+│   │   ├── reseau.py       HTTP avec reprises, téléchargement avec cache
+│   │   ├── pdf.py          lignes positionnées des PDF (PyMuPDF), pages tournées
+│   │   ├── ocr.py          tesseract, en parallèle et avec cache
+│   │   ├── whisper.py      transcription locale (faster-whisper, facultatif)
+│   │   ├── elus.py         identification des élus d'une source à l'autre
+│   │   └── textes.py       normalisation des noms et des dates
+│   ├── schema.sql          schéma de la base (tables et vues)
+│   └── thematiques.toml    référentiel des thématiques et des types d'acte
+│   ├── archives.py         import des archives 2020-2026 (python -m traitement.archives)
+│   ├── classement_llm.py   classement thématique par un modèle de langue (API compatible OpenAI)
+│   ├── classement_auto.py  classement provisoire par lexique (secours, sans modèle de langue)
+│   ├── groupes.py          mandats, groupes politiques et appartenance datée des élus
+│   └── harmonisation.py    remise en cohérence des élus et des groupes déjà en base
+├── api/                    API de la plateforme (FastAPI, lecture seule sur la base)
+│   ├── app.py              application : routes, API v1, MCP, fichiers des séances, front
+│   ├── requetes.py         requêtes de l'API publique et du MCP (une seule implémentation)
+│   ├── v1.py               API publique /api/v1 (stable, documentée)
+│   ├── mcp_serveur.py      serveur MCP /mcp (outils en lecture seule)
+│   ├── limite.py           limite de débit par adresse IP
+│   ├── swagger.py          références interactives /docs et /api/v1/docs (Swagger UI servi par le site)
+│   ├── seances.py          routes du front : séances, chapitres, moments, transcription
+│   ├── deliberations.py    routes du front : délibérations, recherche et filtres, votes
+│   ├── elus.py, recherche.py, referentiels.py
+│   └── base.py             connexion en lecture seule
+├── front/                  site d'exploration (Vue 3 sans compilation) : index.html, app.js, style.css
+│   ├── vendor/             bibliothèques servies par le site (Vue, marked), version dans le nom
+│   ├── mentions-legales.html
+│   └── documentation/      documentation publique : API.md, MCP.md (affichées par index.html)
+├── docs/                   ce fichier
+├── tests/                  test de fumée, lancé par la CI avant chaque déploiement
+├── .github/                CI (workflows/ci.yml) et mises à jour des dépendances (dependabot.yml)
+├── deploy/                 serveur : services systemd, Apache, SSH, déploiement continu, sauvegardes
+├── classements/            classement thématique par séance (CSV relus, versionnés)
+│   ├── modele/             classement par le modèle de langue (généré sur le serveur, non versionné)
+│   └── lexique/            classement provisoire par lexique (généré, secours, non versionné)
+├── enregistrement/         étape 0 : veille et enregistrement des lives (voir son README)
+└── donnees/                (non versionné) fichiers des séances et base SQLite
+```
+
+Pour ajouter une étape : créer `traitement/etapes/etape_NN_nom.py` avec une constante
+`TITRE` et une fonction `executer(ctx)` qui renvoie un court bilan (ou lève `EtapeIgnoree`) ;
+elle est découverte automatiquement et prend place selon son numéro.
+
+## Installation et commandes
+
+Le dépôt a son venv à sa racine. Les alias de
+[`alias.sh`](../alias.sh) se règlent sur l'emplacement du dépôt : ce sont les mêmes partout. Prérequis : Python ≥ 3.11, ffmpeg et tesseract avec le français.
+
+```bash
+sudo apt install ffmpeg python3-venv tesseract-ocr tesseract-ocr-fra
+cd conseils-ouverts                  # racine du dépôt
+python3 -m venv .venv
+.venv/bin/pip install -r requirements.txt -r enregistrement/requirements.txt
+echo "source $PWD/alias.sh" >> ~/.bash_aliases
+```
+
+| Alias | Commande |
+|---|---|
+| `traitement …` | flux de traitement (`python -m traitement`, depuis la racine du dépôt) |
+| `plateforme` | API et site (`python -m api`) |
+| `veille …` | veille des lives (`python -m veille_live`, depuis `enregistrement/`) |
+| `veille-diag <date>` | diagnostic d'un enregistrement |
+| `veille-journal` | serveur : journal du service de veille |
+
+Sur un serveur, les fichiers de `deploy/` supposent le dépôt dans `/home/debian/Sources/conseils-ouverts`
+et les services sous l'utilisateur `debian` (à adapter sinon). Mise en ligne : [plus bas](#mise-en-ligne-du-site) ;
+installation de la veille : [`enregistrement/README.md`](../enregistrement/README.md).
+
+```bash
+traitement etapes                                              # niveaux et étapes (alias ; sinon .venv/bin/python -m traitement)
+.venv/bin/python -m traitement niveau 2 2026-04-22             # flux à un niveau de publication
+.venv/bin/python -m traitement tout 2025-12-15                 # flux complet (= niveau 3)
+.venv/bin/python -m traitement niveau 3 2025-12-15 --depuis 3  # à partir d'une étape (numéro ou nom)
+.venv/bin/python -m traitement etape transcription 2025-12-15  # une seule étape (--niveau, défaut 3)
+.venv/bin/python -m traitement etat 2025-12-15                 # niveau atteint, journal de la séance
+
+.venv/bin/python -m traitement seances --annee 2025            # séances d'Agora, PV/CR disponibles
+.venv/bin/python -m traitement chapitres 2025-12-15            # chapitres, votes compris
+.venv/bin/python -m traitement chapitres 2025-12-15 --youtube --sans-votes   # description YouTube
+.venv/bin/python -m traitement chapitres 2025-12-15 --par thematique         # ou --par orateur
+.venv/bin/python -m traitement moments 2025-12-15              # moments crousti et leurs indices
+```
+
+Options : `--instance commission_permanente` (défaut : `conseil`) ; pour l'étape 1,
+`--sans-video` (métadonnées et sous-titres seuls : le site lit alors la vidéo depuis YouTube),
+`--video ID` (imposer la vidéo), `--force` (retélécharger) ; pour l'étape 4,
+`--transcrire` (transcription locale, longue) ; pour l'étape 5, `--fichier` et `--source`. Options générales, avant la commande : `--cookies fichier.txt` si
+YouTube bloque (voir `enregistrement/README.md`), `--tesseract chemin`, `-d dossier` pour un
+autre dossier de données, `-v` pour le détail.
+
+Durées constatées pour la séance du 15 décembre 2025 : PV 25 min au premier téléchargement
+(870 Mo, Agora est lent : ~0,6 Mo/s), délibérations et compte-rendu 4 min, vidéo 35 min
+(2,6 Go pour 7 h 42 en 720p) ; ensuite, le flux complet prend moins de 3 min, dont 1 min 20
+pour lire le PV (l'OCR est en cache dans `pv.ocr.json`).
+
+### Fichiers d'une séance
+
+```
+donnees/
+├── conseils-ouverts.sqlite       base (reconstructible à partir des fichiers ci-dessous)
+├── sauvegardes/                  sauvegardes quotidiennes (deploy/sauvegarde.sh)
+├── enregistrements/              vidéos de la veille, en attente de rangement (étape 1)
+└── seances/conseil/2025-12-15/
+    ├── manifeste.json            URL source → fichier local, complété d'un niveau à l'autre
+    ├── ordre_du_jour.pdf         niveau 1 (quand Agora le publie encore)
+    ├── agora.html                page de la séance sur Agora (niveau 2)
+    ├── deliberations/            2025-3257.pdf, 2025-3332_annexe.pdf… (niveau 2)
+    ├── compte_rendu.pdf          (niveau 2)
+    ├── pv.pdf, pv.ocr.json       procès-verbal, cache de l'OCR (niveau 3)
+    ├── video/                    3u4UfqWT_aw.mp4, .info.json, .fr-orig.json3 (sous-titres YouTube)
+    │                             ou .whisper-small.json (transcription locale)
+    └── chapitres/                ordre.txt, youtube.txt, thematique.txt, orateur.txt
+```
+
+## Plateforme : API et site
+
+```bash
+plateforme                              # alias de python -m api : http://127.0.0.1:8042 (site) et /docs (API)
+plateforme --port 8043 --recharger      # autre port, rechargement du code modifié
+```
+
+L'API lit la base produite par le flux (en lecture seule) et sert aussi les vidéos et les PDF
+des séances (requêtes partielles : on peut se déplacer dans une vidéo de plusieurs heures),
+ainsi que le site (sur le serveur, Apache sert lui-même `/fichiers/`). Dossier de données : `donnees/`, ou la variable `CONSEILS_OUVERTS_DONNEES`.
+Port par défaut 8042 (sur le serveur, 80/443 sont pris par Apache). Sur le serveur, l'API n'écoute que 127.0.0.1 :
+pour la consulter depuis un poste, `ssh -L 8042:127.0.0.1:8042 serveur`, puis http://127.0.0.1:8042.
+
+| Route | Contenu |
+|---|---|
+| `GET /api/seances` | séances, niveau de publication, nombre de délibérations, de votes, de moments |
+| `GET /api/seances/{id}` | vidéos, chapitres (exacts ou provisoires), moments, délibérations (thématique, statut, division), documents, présences |
+| `GET /api/seances/{id}/transcription` | texte aligné sur la vidéo : verbatim du PV avec les orateurs (niveau 3) ou texte de la vidéo |
+| `GET /api/deliberations?q=&thematique=&type_acte=&commission=&division=&statut=&seance_id=` | recherche plein texte (préfixes, sans accents) et filtres, avec extraits |
+| `GET /api/deliberations/{numero}` | fiche : documents, débat placé dans la vidéo, scrutins (par groupe et par élu), rectifications |
+| `GET /api/recherche?q=` | recherche transversale : délibérations, débats, texte des vidéos |
+| `GET /api/elus`, `GET /api/elus/{id}` | élus, présences, prises de parole, votes |
+| `GET /api/referentiels` | thématiques, types d'acte, commissions, groupes (filtres) |
+| `GET /fichiers/seances/…` | vidéos et PDF des séances |
+
+Le site (`front/`) est volontairement simple et sans étape de compilation (Vue 3 servi par
+le site, `front/vendor/`, aucun script tiers hormis le lecteur YouTube) : liste des séances ; page séance avec la vidéo, les chapitres, les
+moments crousti, les délibérations et la transcription qui suit la lecture ; fiche de
+délibération (votes par groupe et par élu, score de division, débat, documents) ; recherche
+avec filtres ; fiche d'élu. Chaque page dit ce qui manque encore selon le niveau de
+publication de la séance.
+
+Les routes `/api/…` ci-dessus servent le front et peuvent changer. Pour la réutilisation, deux
+accès stables, documentés dans `front/documentation/` (et en ligne sur /documentation/) :
+
+- **API publique v1** (`/api/v1`, référence interactive `/api/v1/docs`) : séances désignées par
+  leur date, listes paginées, champ `sources` sur chaque objet ;
+- **serveur MCP** (`/mcp`, transport HTTP « streamable » sans état, SDK `mcp` 2.x) : 16 outils en
+  lecture seule pour les modèles de langue, avec des consignes (citer les sources, préférer le
+  PV à la transcription, rester neutre).
+
+Les deux partagent `api/requetes.py` et une limite de 60 requêtes par minute et par adresse IP ;
+les routes du front (`/api/…`), 300 (`api/limite.py`, en mémoire : un seul processus uvicorn).
+
+### Mise en ligne du site
+
+Instance publique : **https://conseils-ouverts.org** (et www) ; pour une autre instance,
+remplacer ce domaine dans `deploy/apache-conseils-ouverts.conf` et la variable
+`CONSEILS_OUVERTS_SITE` (liens absolus de l'API ; `CONSEILS_OUVERTS_HOTES` pour le MCP).
+Accès public sans mot de passe ; indexation par les moteurs de recherche autorisée, sauf
+`/api/`, `/mcp` et `/fichiers/` (`front/robots.txt`).
+
+Principe : l'API n'écoute que la machine elle-même (`127.0.0.1:8042`) et tourne en service
+systemd confiné, sans droit d'écriture ; seul Apache est exposé, en HTTPS (Let's Encrypt), en
+lecture seule (GET et HEAD, sauf POST sur `/mcp` pour le protocole MCP), et refuse les requêtes
+qui ne nomment pas le site (adresse IP nue). Fichiers de [`deploy/`](../deploy/) :
+
+| Fichier | Rôle | Emplacement sur le serveur |
+|---|---|---|
+| `conseils-ouverts.service` | service de l'API, confiné | `/etc/systemd/system/` |
+| `apache-conseils-ouverts.conf` | site Apache : HTTPS, CSP, `/fichiers/` servis par Apache | `/etc/apache2/sites-available/conseils-ouverts.conf` |
+| `apache-durcissement.conf` | version d'Apache masquée, TRACE refusé | `/etc/apache2/conf-available/zz-durcissement.conf` |
+| `sshd-durcissement.conf` | SSH : clés seulement, `debian` seul autorisé | `/etc/ssh/sshd_config.d/00-durcissement.conf` |
+| `conseils-ouverts-deploiement.{service,timer}`, `deployer.sh` | [déploiement continu](#déploiement-continu) | `/etc/systemd/system/` |
+| `conseils-ouverts-sauvegarde.{service,timer}`, `sauvegarde.sh` | [sauvegardes](#sauvegardes) | `/etc/systemd/system/` |
+
+Installation d'un serveur neuf (Debian 13), une fois le DNS pointé (`A` du domaine et de `www`) :
+
+```bash
+sudo apt install -y git python3-venv apache2 certbot python3-certbot-apache ffmpeg tesseract-ocr tesseract-ocr-fra sqlite3 fail2ban unattended-upgrades
+sudo ufw allow 22/tcp && sudo ufw allow 80/tcp && sudo ufw allow 443/tcp && sudo ufw enable
+git clone <adresse du dépôt> ~/Sources/conseils-ouverts      # données : copier donnees/ depuis une sauvegarde
+cd ~/Sources/conseils-ouverts && python3 -m venv .venv
+.venv/bin/pip install -r requirements.txt -r enregistrement/requirements.txt -r requirements-transcription.txt
+chmod 711 ~                                   # Apache doit traverser le dossier personnel pour /fichiers/
+sudo cp deploy/*.service deploy/*.timer /etc/systemd/system/ && sudo systemctl daemon-reload
+sudo systemctl enable --now conseils-ouverts conseils-ouverts-deploiement.timer conseils-ouverts-sauvegarde.timer
+sudo a2enmod proxy proxy_http headers ssl http2 alias
+sudo a2dissite 000-default && sudo systemctl reload apache2
+sudo certbot certonly --apache -d conseils-ouverts.org -d www.conseils-ouverts.org
+sudo cp deploy/apache-conseils-ouverts.conf /etc/apache2/sites-available/conseils-ouverts.conf
+sudo cp deploy/apache-durcissement.conf /etc/apache2/conf-available/zz-durcissement.conf
+sudo a2ensite conseils-ouverts && sudo a2enconf zz-durcissement && sudo apache2ctl configtest && sudo systemctl reload apache2
+sudo cp deploy/sshd-durcissement.conf /etc/ssh/sshd_config.d/00-durcissement.conf && sudo sshd -t && sudo systemctl reload ssh
+```
+
+Vérifications : `curl -sI https://conseils-ouverts.org` (200, en-tête `content-security-policy`) ;
+un `POST` sur `/api/seances` doit répondre 403, `https://<adresse IP>/` aussi ;
+`sudo certbot renew --dry-run` doit réussir. Journaux : `/var/log/apache2/conseils-ouverts-*.log`,
+`journalctl -u conseils-ouverts`.
+
+### Déploiement continu
+
+Le serveur suit la branche **`main`** du dépôt GitHub : tout ce qui y est poussé (ou fusionné
+depuis une pull request) part en ligne.
+
+1. GitHub lance la CI ([`.github/workflows/ci.yml`](../.github/workflows/ci.yml)) : installation
+   des dépendances, compilation, test de fumée (`tests/`). Un job séparé signale les failles
+   connues des dépendances (pip-audit) sans bloquer. Dependabot propose chaque semaine les
+   mises à jour des dépendances et des actions.
+2. Sur le serveur, `conseils-ouverts-deploiement.timer` lance
+   [`deploy/deployer.sh`](../deploy/deployer.sh) toutes les 2 minutes. Si `main` a bougé et que
+   le job `tests` a réussi sur ce commit, il met le code à jour (`git reset --hard`), installe les
+   dépendances si elles ont changé, redémarre le site et vérifie qu'il répond, sinon revient au
+   commit précédent. Si la veille a changé, elle est redémarrée dès qu'elle n'enregistre pas.
+3. Les fichiers systemd, Apache et SSH ne sont pas installés automatiquement (droits root) : le
+   journal le signale quand ils changent, les copier alors à la main (tableau ci-dessus).
+
+Le serveur va chercher le code lui-même (dépôt public, sans clé) : GitHub ne détient aucun
+accès au serveur et la CI aucun secret. En contrepartie, quiconque peut pousser sur `main`
+déploie du code sur le serveur : double authentification obligatoire sur le compte GitHub,
+branche `main` protégée (pas de suppression ni de réécriture d'historique).
+
+Suivi : `deploiement-journal` (alias) ou `journalctl -u conseils-ouverts-deploiement`.
+Déploiement immédiat : `sudo systemctl start conseils-ouverts-deploiement`.
+
+Mise en place sur un serveur dont le dossier existe déjà sans git (une seule fois) :
+
+```bash
+cd ~/Sources/conseils-ouverts
+git init -q -b main && git remote add origin <adresse du dépôt> && git fetch origin main
+git reset -q origin/main && git status --short     # différences entre le serveur et le dépôt : à examiner
+git reset -q --hard origin/main                    # puis aligner le serveur sur le dépôt
+sudo systemctl enable --now conseils-ouverts-deploiement.timer
+```
+
+### Sauvegardes
+
+Ce qui n'existe que sur le serveur (la base, les classements produits par le modèle de langue
+et le lexique, `enregistrement/config.toml`) est sauvegardé chaque nuit à 5 h 30 par
+[`deploy/sauvegarde.sh`](../deploy/sauvegarde.sh) dans `donnees/sauvegardes/AAAA-MM-JJ/`
+(14 jours gardés). Ces copies restent sur le serveur : les rapatrier régulièrement sur un poste,
+
+```bash
+rsync -av serveur:Sources/conseils-ouverts/donnees/sauvegardes/ donnees/sauvegardes/
+```
+
+Restauration : `gunzip -c conseils-ouverts.sqlite.gz > donnees/conseils-ouverts.sqlite` (service
+arrêté), `tar -xzf fichiers.tar.gz -C <dépôt>`. Les PDF se retéléchargent (étape 1) ; les vidéos
+de la veille ont une copie sur un poste.
+
+### Archives 2020-2026
+
+Les séances d'avril 2020 à septembre 2026 viennent du dossier « Débats Métropole - sources »
+(inventaire des séances et de leurs vidéos, transcriptions Whisper large-v3-turbo, texte des PV,
+groupes politiques datés), décompressé dans `donnees/archives/debats-metropole/` :
+
+```bash
+.venv/bin/python -m traitement.archives preparer donnees/archives/debats-metropole   # transcriptions → cache de l'étape 4
+.venv/bin/python -m traitement.archives --cookies enregistrement/cookies.txt traiter # flux niveau 3, vidéos lues sur YouTube
+.venv/bin/python -m traitement.groupes donnees/archives/debats-metropole/donnees/groupes.json
+.venv/bin/python -m traitement.harmonisation --appliquer                           # doublons d'élus et de groupes
+.venv/bin/python -m traitement.classement_auto classer                              # thématiques provisoires
+.venv/bin/python -m traitement.archives bilan                                       # état de chaque séance
+```
+
+Les vidéos des archives ne sont pas copiées : le site les lit depuis YouTube. Les PV d'avant
+2024 diffèrent des récents, et l'étape 3 lit chaque format : avril, juillet et octobre 2020, pas
+d'annexe des votes (le résultat reste dans le texte, `deliberation.resultat`) ; de juin 2020 à
+mars 2021, un tableau « Résultats <n° du dossier> » par dossier (présents, pouvoirs, pour,
+contre, abstention, NPPV), en pages tournées lues avec `pdftotext -layout` ; de juin 2021 à 2023,
+tableaux « Groupe Résultat Pour… » (trois ou quatre colonnes, en-têtes coupés sur plusieurs
+lignes, totaux parfois sans le mot « Totaux ») ; votes nominatifs à partir de 2024. Certains PV
+de 2022 ont une annexe que PyMuPDF ne décode pas : repli sur pdftotext page par page. L'index
+d'Agora omet quelques séances : `archives.json` garde l'adresse de leur page et de leur PV (le
+manifeste de la séance aussi, pour les exécutions suivantes). Les deux commissions générales
+(2022, 2023 : ni PV ni délibérations) ne sont pas importées.
+
+D'autres écritures anciennes, reconnues par le code commun à toutes les séances (aucune n'est
+traitée à part, selon la date) :
+
+- **liste d'appel** (PV et en-tête des délibérations, `sources/pv/noms.entrees_appel`) : avant
+  2024, nom sans initiale (« M. Bernard »), l'initiale ne servant qu'entre homonymes
+  (« M. F. Camus ») ; jusqu'en 2021, civilités groupées (« Mmes Baume, Vessiller, MM. Azcué… ») ;
+  intitulés au singulier (« Absent non excusé : ») ; point oublié (« M V. Lungenstrass ») ;
+  pouvoir transmis en cours de séance (« pouvoir à M. V. Monot puis Mme V. Brunel » : le premier) ;
+- **orateurs** : en capitales en 2020-2021 (« M. LE PRÉSIDENT », « M. le Conseiller COLLOMB »),
+  accent parfois omis ; la fonction est toujours enregistrée sous la même forme
+  (`intervention.fonction` = « Président », « Vice-Présidente »…) ;
+- **rapporteur** des délibérations : désigné par sa fonction jusqu'en 2023 (« Monsieur le
+  Vice-Président Kohlhaas ») ;
+- **annexe des votes 2021-2023** : traits d'union typographiques (« N° 2021‐0772 », U+2010),
+  ramenés à « - » dès la lecture des PDF (`outils/textes.tirets`) ; amendements écrits « N° … -
+  Amendement n° 1… » comme « AMENDEMENT N°1 - N° … » (reconnus au mot, où qu'il soit) ;
+- **rectifications de vote** : « Mme Fatiha Benahmed » avant 2022, « Mme Véronique DUBOIS
+  BERTRAND » ensuite.
+
+Ce que des lectures erronées (corrigées depuis) ont laissé en base, et que relancer le flux ne
+corrige pas seul, est repris par `python -m traitement.harmonisation` (simulation par défaut,
+`--appliquer` pour modifier) : fiches d'élus invalides (« le Président Bernard »), fiches en double
+d'un même élu (nom d'usage qui change), groupes des PV écrits de plusieurs façons. À lancer après
+`traitement.groupes`, puis relancer les séances (`niveau 3 <date> --depuis 2`).
+
+## Sources et particularités
+
+| Source | Contenu | Accès |
+|---|---|---|
+| [Agora](https://agora.grandlyon.com/portail/seances?role=usager&format=html) | délibérations (PDF), procès-verbaux, comptes-rendus, depuis 2015 | pages HTML, pas d'API |
+| [YouTube @GrandLyonTV](https://www.youtube.com/@GrandLyonTV/streams) | vidéos des séances depuis 2020, sous-titres automatiques | yt-dlp |
+| Lives enregistrés par `enregistrement/` | vidéos des séances à venir | fichiers locaux, prioritaires sur YouTube |
+
+- **Agora** sert de façon inégale son index des séances (d'une requête à l'autre, certaines
+  versions omettent des PV) et le déclare en `text/plain` sans jeu de caractères : l'index est
+  lu plusieurs fois et fusionné, et décodé en UTF-8. Des pages de séance arrivent tronquées :
+  elles sont redemandées. Les liens vers les PDF sont des jetons opaques, stables mais
+  impossibles à construire.
+- Agora sert aussi des pages de séance **incomplètes en apparence entières** (9 délibérations
+  sur 80) : l'étape 1 garde la page enregistrée si elle en liste davantage.
+- **L'ordre du jour** n'est publié sur l'index d'Agora que pour la prochaine séance : le
+  télécharger (niveau 1) avant qu'il ne soit remplacé par le suivant.
+- **La vidéo** : la veille enregistre dans `donnees/enregistrements/` ; l'étape 1 y prend
+  l'enregistrement de la séance (identifiant YouTube entre crochets dans le nom, ou seul
+  fichier du jour) et le **déplace** dans le dossier de la séance ; sinon, la vidéo est
+  téléchargée depuis YouTube. Si YouTube l'a retirée ou rendue privée, les enregistrements du
+  jour la remplacent, et le texte vient de la transcription locale (voir plus haut). Les vidéos
+  retenues à la première exécution sont gardées aux suivantes (`--video` pour en imposer d'autres).
+- **Le PV** n'est publié que plusieurs mois après la séance (7 mois pour le 15 décembre 2025).
+  Il contient le verbatim des débats, la liste d'appel et, en annexe, les votes : décompte par
+  groupe et **vote nominatif de chaque élu** (depuis 2024), avec l'heure de chaque scrutin.
+  Il inclut aussi les projets de délibération : le fichier peut dépasser 900 Mo.
+- Dans l'annexe nominative, **les lignes « (Grand Cœur Lyonnais) … » ne sont pas du texte** :
+  le générateur du PDF les a dessinées (caractère « Œ » absent de la police). Elles sont relues
+  par OCR (tesseract), puis rapprochées de la liste d'appel ; les votes concernés sont marqués
+  `source = 'ocr'`. Chaque scrutin est contrôlé : le détail nominatif doit redonner les
+  décomptes par groupe du tableau, sinon un avertissement est émis.
+- **Les sous-titres YouTube** sont bons mais sans nom d'orateur ; ils donnent l'instant de
+  chaque mot. L'étape 4 leur **synchronise** le verbatim du PV : les suites de 4 mots
+  présentes une seule fois de chaque côté servent de points d'ancrage (45 000 pour 68 000 mots
+  le 15 décembre 2025), on garde la plus longue chaîne ordonnée et on interpole entre deux
+  ancrages. Contrôle : l'annonce « le vote est ouvert » tombe à moins de 7 s de l'heure
+  officielle du scrutin pour 27 votes sur 30 (médiane : 1 s). Les votes sont placés dans la
+  vidéo grâce à l'heure de début de la diffusion (`video.debut`).
+- **Le classement thématique** est un CSV par séance, importé par l'étape 5, qui prend le
+  premier qui existe : `classements/conseil_<date>.csv` (relu à la main, `classement.source =
+  'manuel'`), `classements/modele/` (modèle de langue, `'modele-de-langue'`), `classements/lexique/`
+  (lexique, `'lexique-provisoire'`, secours). Le modèle de langue est appelé par une API
+  compatible OpenAI (Qwen 27B) : `LLM_URL=… LLM_CLE=… python -m traitement.classement_llm classer [DATE]`
+  (adresse et clé sur le serveur dans `~/.config/conseils-ouverts/llm.env`). Il reçoit le titre, la
+  commission et le début de l'exposé des motifs, par lots de 8, une requête à la fois. Évalué
+  le 28 octobre 2026 sur 233 délibérations relues (`… evaluer`) : thème principal juste 93 %,
+  type d'acte 97 % (lexique : 52 % et 81 %). Les slugs autorisés sont ceux de
+  `traitement/thematiques.toml`, et l'import refuse un fichier incohérent (slug inconnu, plus
+  de deux thématiques secondaires, numéro absent). Ces fichiers serviront de jeu de référence
+  pour évaluer un classement automatique.
+
+## Base de données
+
+SQLite (`donnees/conseils-ouverts.sqlite`), schéma dans [`traitement/schema.sql`](../traitement/schema.sql).
+
+```mermaid
+erDiagram
+    seance ||--o{ deliberation : "examine"
+    seance ||--o{ document : "sources"
+    seance ||--o{ section : "découpage du PV"
+    seance ||--o{ scrutin : "votes électroniques"
+    seance ||--o{ presence : "liste d'appel"
+    seance ||--o{ video : "vidéos"
+    seance ||--o{ rectification_vote : ""
+    section ||--o{ intervention : "prises de parole"
+    section |o--o{ deliberation : "débattue dans"
+    deliberation ||--o{ document : "PDF et annexes"
+    deliberation |o--o{ scrutin : "votée par"
+    scrutin ||--o{ scrutin_groupe : "décompte par groupe"
+    scrutin ||--o{ vote : "vote de chaque élu"
+    elu ||--o{ vote : ""
+    elu ||--o{ presence : ""
+    elu |o--o{ intervention : "orateur"
+    elu |o--o{ deliberation : "rapporteur"
+    groupe ||--o{ vote : ""
+    groupe ||--o{ scrutin_groupe : ""
+    groupe |o--o{ presence : ""
+    video ||--o{ sous_titre : ""
+    video ||--o{ repere : "repères (niveaux 1-2)"
+    deliberation |o--o{ repere : ""
+    intervention ||--o| intervention_video : "instant dans la vidéo"
+    video ||--o{ intervention_video : ""
+    seance ||--o{ moment : "moments crousti"
+    moment ||--o{ moment_elu : ""
+    elu ||--o{ moment_elu : ""
+    deliberation ||--o{ article : "presse"
+    deliberation ||--o| impact : "impact"
+    seance ||--o{ moment_cle : "moments clés"
+    deliberation ||--o| moment_cle : ""
+    deliberation ||--o| classement : "classée"
+    deliberation ||--o{ deliberation_thematique : "thématiques"
+    thematique ||--o{ deliberation_thematique : ""
+    type_acte ||--o{ classement : ""
+    mandat ||--o{ groupe_politique : "groupes du mandat"
+    groupe_politique ||--o{ appartenance : "membres datés"
+    elu ||--o{ appartenance : ""
+    elu ||--o{ elu_variante : "autres noms"
+    groupe ||--o{ groupe_correspondance : "nom écrit dans les PV"
+    groupe_politique ||--o{ groupe_correspondance : ""
+
+    seance {
+        int id PK
+        text instance "conseil | commission_permanente"
+        text date
+        text titre
+        text url_agora
+        text informations "bandeau Agora"
+        text debut "ouverture (PV)"
+        text fin "levée (PV)"
+    }
+    deliberation {
+        int id PK
+        int seance_id FK
+        text numero UK "2025-3257"
+        text titre
+        text publication "ordre_du_jour | agora"
+        text rubrique "programmation de l'ordre du jour"
+        text communes
+        text date_publication
+        text commission "commission thématique"
+        text delegation
+        text direction
+        text rapporteur
+        int rapporteur_elu_id FK
+        int debattue "0 | 1"
+        text resultat "phrase du PV"
+        text statut "adoptee | rejetee | retiree"
+        int section_id FK
+    }
+    document {
+        int id PK
+        int seance_id FK
+        int deliberation_id FK
+        text type "ordre_du_jour | deliberation | annexe | pv | compte_rendu"
+        text url_source
+        text fichier UK
+        text sha256
+        text texte "texte extrait"
+    }
+    section {
+        int id PK
+        int seance_id FK
+        int ordre
+        text titre
+        text partie
+        int page_pv
+    }
+    intervention {
+        int id PK
+        int section_id FK
+        int ordre
+        text type "parole | didascalie | recit"
+        text orateur "libellé du PV"
+        text fonction
+        int elu_id FK
+        text texte
+        int page_pv
+    }
+    scrutin {
+        int id PK
+        int seance_id FK
+        int deliberation_id FK
+        text objet
+        text horodatage
+        text resultat
+        int votants
+        int pour
+        int contre
+        int abstention
+        int ne_prend_pas_part
+        int non_votant
+        int page_pv
+    }
+    scrutin_groupe {
+        int scrutin_id FK
+        int groupe_id FK
+        text position "majoritaire"
+        int pour
+        int contre
+        int abstention
+        int ne_prend_pas_part
+    }
+    vote {
+        int scrutin_id FK
+        int elu_id FK
+        int groupe_id FK
+        text position "pour | contre | abstention | ne_prend_pas_part | non_votant"
+        int voix
+        int mandataire_id FK "procuration"
+        text source "texte | ocr"
+    }
+    elu {
+        int id PK
+        text civilite
+        text nom
+        text prenom "vide tant que seul l'appel est connu"
+        text initiale
+    }
+    elu_variante {
+        int elu_id FK
+        text nom "autre nom : « Brunel Vieira »"
+        text prenom
+    }
+    groupe {
+        int id PK
+        text nom UK
+    }
+    presence {
+        int seance_id FK
+        int elu_id FK
+        text statut "present | excuse | absent"
+        int mandataire_id FK
+        int groupe_id FK
+        text source "deliberation | pv"
+    }
+    rectification_vote {
+        int id PK
+        int seance_id FK
+        int deliberation_id FK
+        int elu_id FK
+        text position
+        text texte
+    }
+    video {
+        int id PK
+        int seance_id FK
+        text youtube_id UK
+        int partie
+        text debut "début réel de la diffusion"
+        int duree_s
+        text fichier
+        text origine "enregistrement | youtube"
+        text transcription "youtube | whisper-small"
+    }
+    repere {
+        int id PK
+        int seance_id FK
+        int video_id FK
+        int instant_ms
+        text type "dossier | parole | vote"
+        int deliberation_id FK
+        text texte "extrait de la transcription"
+    }
+    sous_titre {
+        int id PK
+        int video_id FK
+        int debut_ms
+        int fin_ms
+        text texte
+    }
+    intervention_video {
+        int intervention_id PK
+        int video_id FK
+        int debut_ms
+        int fin_ms
+        int ancres "0 : position interpolée"
+    }
+    moment {
+        int id PK
+        int seance_id FK
+        int video_id FK
+        int section_id FK
+        text type "echange_vif | reaction_salle | propos_virulents | mise_en_cause"
+        text titre
+        real score
+        int debut_ms
+        int fin_ms
+        text indices "JSON : extraits, pages du PV, cible"
+        text source "transcription (provisoire) | pv"
+    }
+    moment_elu {
+        int moment_id FK
+        int elu_id FK
+    }
+    article {
+        int id PK
+        int deliberation_id FK
+        text titre
+        text media
+        text url
+        text publie_le
+        int debat "1 : vocabulaire de controverse"
+    }
+    impact {
+        int deliberation_id PK
+        real montant "plus gros montant engagé (dispositif)"
+        text montant_extrait
+        int nb_articles
+        int debat_presse
+        text symbolique "enjeu démocratique"
+        text axes "JSON : communication, symbolique, budget"
+    }
+    moment_cle {
+        int id PK
+        int seance_id FK
+        int deliberation_id FK
+        int video_id FK
+        int debut_ms
+        int fin_ms
+        text axes
+        text source "transcription (provisoire) | pv"
+    }
+    thematique {
+        int id PK
+        text slug UK
+        text libelle
+        text description
+        int ordre
+    }
+    type_acte {
+        int id PK
+        text slug UK
+        text libelle
+        int ordre
+    }
+    classement {
+        int deliberation_id PK
+        int type_acte_id FK
+        text source "manuel ou modèle"
+        text justification
+        text classe_le
+    }
+    deliberation_thematique {
+        int deliberation_id FK
+        int thematique_id FK
+        int principale "1 : principale, 0 : secondaire"
+    }
+```
+
+Quelques précisions :
+
+- **Positions de vote** : *ne prend pas part au vote* est une déclaration explicite de l'élu
+  (comptée dans les tableaux par groupe) ; *non votant* désigne un élu présent ou représenté
+  qui n'a pas voté (liste nominative seulement).
+- **Groupe politique** : donné par les votes nominatifs du PV (« (Groupe) Nom Prénom »).
+  Les PV 2026 du 22 avril et du 26 mars ne le donnent pas (ni tableaux par groupe, ni groupe
+  devant les noms), pas plus que les PV d'avant 2024 (sans vote nominatif) ni les listes d'appel
+  des délibérations : on prend alors le groupe de l'élu à cette date d'après le référentiel
+  (`appartenance`, sous le nom de groupe des PV qui lui correspond), à défaut celui de la séance
+  la plus proche **du même mandat** qui le donne (`outils/elus.completer_groupes`, mandats de la
+  table `mandat`). Les orateurs sont reconnus d'après la liste d'appel du PV, complétée de celle
+  des délibérations (la séance d'installation n'a pas d'intitulé « Présents : »).
+- **Identification des élus** (`outils/elus.elu_id`) : par le nom, puis le prénom ou l'initiale
+  et la civilité ; un élu garde une seule fiche sous ses différents noms (`elu_variante`, tirée
+  des `variantes_orthographe` du référentiel : « Brunel Vieira » devenue « Brunel ») ; entre
+  homonymes, la date de la séance départage (membre d'un groupe ce jour-là). Reste ambigu
+  « M. le Vice-Président Camus » entre 2023 et 2026 (deux élus de ce nom, même groupe) : sans
+  élu rattaché.
+- **Noms de groupe des PV** (table `groupe`) : un même groupe à la casse, aux accents ou aux
+  tirets près, ou coupé en milieu de mot (« … et de la Société Civ »), n'a qu'une ligne
+  (`outils/elus.groupe_id`) ; l'étape 3 rattache au référentiel les noms nouveaux.
+- **Recherche plein texte** (insensible aux accents) : tables FTS5 `recherche_deliberation`
+  (numéro, titre, commission, texte du PDF), `recherche_intervention`, `recherche_sous_titre`.
+- **Contrôle** : la vue `vote_par_groupe` recalcule les décomptes par groupe à partir des votes
+  nominatifs, à comparer avec `scrutin_groupe`.
+- **Deux regroupements thématiques** : la commission thématique du PV
+  (`deliberation.commission`, donnée de la source) et les thématiques grand public, plus
+  fines (`deliberation_thematique` : une principale, au plus deux secondaires), complétées
+  par le type d'acte (`classement.type_acte_id`) qui sert de filtre (vœux, subventions,
+  achats et ventes…). Le référentiel est dans [`traitement/thematiques.toml`](traitement/thematiques.toml),
+  chargé en base à chaque ouverture. Le classement est une donnée produite par la
+  plateforme : il est conservé quand les autres étapes sont relancées.
+- **Score de division** (vues `scrutin_division` et `deliberation_division_calcul`, recopiée
+  dans la table `deliberation_division` par l'étape 9 : la vue parcourt tous les scrutins et
+  les débats, plus d'une seconde par requête du site) :
+  `|2p − 1|`, où p est la part des « pour » parmi pour, contre, abstention et « ne prend pas
+  part au vote » (les non votants sont exclus). 1 : tous les votants dans le même sens ;
+  0 : autant de « pour » que d'« autres ». Libellés : *consensuel* (≥ 0,8), *majorité nette*
+  (≥ 0,5), *clivé*. Pour une délibération, le score vient de son vote électronique (hors
+  amendements) ; sans vote électronique, elle vaut 1 si elle est adoptée sans opposition
+  (`base = 'sans_opposition'`), et n'a pas de score si une opposition a été déclarée à main
+  levée sans décompte (`base = 'sans_decompte'`). À noter : l'« unanimité » du PV admet des
+  abstentions (94 pour, 41 abstentions → « Unanimité », score 0,39).
+- **Chapitres** : vues `chapitre_section` (début et fin de chaque point de l'ordre du jour
+  dans la vidéo, d'après `intervention_video`) et `scrutin_video` (instant de chaque vote).
+  Une délibération se retrouve par sa section (`deliberation.section_id`), une thématique par
+  ses délibérations.
+- **Moments crousti** (tables `moment`, `moment_elu`, étape 7) : passages animés de la
+  séance, avec deux familles d'indices. Au niveau 2, ils sont *provisoires*
+  (`moment.source = 'transcription'`) : repérés dans le texte de la vidéo (sous-titres YouTube
+  ou Whisper), qui ne donne que le fond des propos et les recadrages (« laissez-moi
+  terminer », « concluez »…), sans orateur ni réaction de la salle ; leur titre vient du dernier
+  dossier annoncé (repères), donc approximatif. Dès que le PV est synchronisé (niveau 3),
+  l'étape repart du PV (`source = 'pv'`) et remplace tous les moments provisoires de la séance.
+  Sur la séance du 15/12/2025, la transcription seule retrouve 12 des 17 moments du PV : ceux
+  qui manquent tiennent aux didascalies (brouhaha, rumeurs) et aux interruptions.
+  - *Forme* (ce que le PV consigne) : réactions de la salle (brouhaha, rumeurs, rires, départ
+    de la salle…), interruptions (« … »), recadrages par la présidence, répliques courtes qui
+    s'enchaînent entre plusieurs élus.
+  - *Fond* (ce qui est dit) : vocabulaire virulent (honte, mépris, hypocrisie, irresponsable…),
+    accusations (mensonge, fake news, manipulation, propagande…), procès en électoralisme. Une
+    phrase compte une fois ; si elle vise quelqu'un dans la salle (« vous », un élu de la séance
+    nommé, l'opposition, la majorité), elle devient une *mise en cause* et pèse plus lourd. Les
+    formules de politesse (« vous le savez », « si vous me permettez ») ne comptent pas comme
+    cible. Le même lexique s'applique à tous : le ton est repéré, jamais les positions.
+
+  Chaque indice a un poids (poids et lexiques réglables en tête de
+  `traitement/etapes/etape_07_moments.py`), les indices distants de moins de 90 s forment un
+  moment, retenu à partir d'un score de 2,5 et classé par score ; `moment.indices` garde, pour
+  chaque indice, l'extrait, la page du PV et la cible éventuelle ; l'élu visé, s'il est nommé,
+  rejoint `moment_elu`. Type du moment = famille d'indices la plus lourde : *échange vif*,
+  *réactions dans la salle*, *propos virulents*, *mise en cause*.
+  `python -m traitement etape moments DATE` applique de nouveaux poids sans relancer le reste.
+- **Moments clés** (tables `article`, `impact`, `moment_cle`, étape 8) : décisions à impact,
+  évaluées sur trois axes pour chaque délibération publiée. Une délibération devient un
+  moment clé dès qu'un axe dépasse son seuil (seuils et lexiques en tête de
+  `traitement/etapes/etape_08_moments_cles.py`).
+  - *Communication* : articles de presse locale, cherchés automatiquement dans Google
+    Actualités (flux RSS, sans clé), entre 45 jours avant et 30 jours après la séance. La
+    requête reprend les mots du sujet du titre ; un article n'est retenu que s'il est local
+    (Lyon, Métropole, une commune concernée ou un média lyonnais) et que son titre reprend au
+    moins deux de ces mots, dont le nom propre du titre s'il y en a un (« Couzon »,
+    « Perrache »). Les sites de la Métropole et de la Ville ne sont pas comptés, et les
+    désignations de représentants ne sont pas cherchées (la presse y parle de l'organisme). Pour un vœu,
+    la requête part de son objet dans le PV (le titre Agora ne dit que le groupe qui le présente). Seuil : 5 articles, ou 3 dont
+    un dont le titre emploie le vocabulaire de la controverse (discorde, critique, dénonce…).
+    La pertinence d'un article est jugée sur son titre seul : des articles sur le même lieu ou le
+    même public peuvent passer, d'où ces seuils exigeants et la liste des articles affichée.
+    Les recherches sont gardées dans `presse/<numero>-<empreinte de la requête>.xml` et relues
+    tant que la fenêtre de 30 jours n'est pas close.
+  - *Symbolique* : enjeu de transparence et de fonctionnement démocratique, lu dans le titre
+    (indemnités et moyens des élus, règlement intérieur, délégations à l'exécutif, cabinet,
+    Chambre régionale des comptes, déontologie, participation des habitants).
+  - *Budget* : plus gros montant engagé dans le dispositif (« DÉLIBÈRE… »), hors montants
+    unitaires, recettes et rappels d'enveloppes déjà votées. Seuil : 10 M€, ou l'un des 3 plus
+    gros montants de la séance s'il dépasse 1 M€.
+
+  Au niveau 2, le moment est placé à la première annonce du dossier dans la transcription
+  (`moment_cle.source = 'transcription'`) ; dès que le PV est importé, les moments deviennent
+  définitifs (`source = 'pv'`) et remplacent les provisoires, placés au début exact du point de
+  l'ordre du jour si le PV est synchronisé avec la vidéo.
+  `python -m traitement moments-cles DATE` affiche les moments et ce qui les justifie.
+- **Délibérations sans vote électronique** (« Pas d'opposition ? Adoptés à l'unanimité ») : pas
+  de scrutin ; leur résultat est la phrase du PV (`deliberation.resultat`).
+
+Exemples de requêtes :
+
+```sql
+-- Qui a voté quoi sur le budget primitif 2026 ?
+SELECT e.nom, e.prenom, g.nom AS groupe, v.position
+FROM vote v JOIN scrutin s ON s.id = v.scrutin_id JOIN deliberation d ON d.id = s.deliberation_id
+JOIN elu e ON e.id = v.elu_id JOIN groupe g ON g.id = v.groupe_id
+WHERE d.numero = '2025-3236' ORDER BY g.nom, e.nom;
+
+-- Délibérations qui parlent de vélo
+SELECT numero, titre FROM recherche_deliberation WHERE recherche_deliberation MATCH 'velo';
+
+-- Délibérations les plus clivées
+SELECT d.numero, d.titre, dd.division, dd.libelle
+FROM deliberation_division dd JOIN deliberation d ON d.id = dd.deliberation_id
+WHERE dd.division IS NOT NULL ORDER BY dd.division LIMIT 10;
+
+-- Où en est la vidéo au moment du vote du budget ?
+SELECT s.objet, CAST(strftime('%s', s.horodatage) - strftime('%s', v.debut) AS INTEGER) AS seconde
+FROM scrutin s JOIN video v ON v.seance_id = s.seance_id WHERE s.objet LIKE 'N° 2025-3236%';
+```
+
+- **Mandats et groupes politiques** (tables `mandat`, `groupe_politique`, `appartenance`,
+  `groupe_correspondance`, `elu_variante`, `python -m traitement.groupes`) : référentiel daté des
+  groupes (majorité ou opposition, orientation, présidence) et de leurs membres (entrée incluse,
+  sortie exclue, précision de la date, sources, autres noms), indépendant des noms de groupe tels
+  qu'ils sont écrits dans les PV (table `groupe`) ; `groupe_correspondance` relie les deux, mandat
+  par mandat. Pas de référentiel pour le mandat 2014-2020 (séances d'avril et juin 2020) : ces
+  séances n'ont ni groupe pour leurs élus présents, ni correspondance pour leurs groupes.
+
+À venir : classement des délibérations relu ou fait par un modèle de langue, résumés sourcés,
+score d'impact des délibérations.

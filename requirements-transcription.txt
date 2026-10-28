@@ -1,0 +1,3 @@
+# Transcription locale des vidéos sans sous-titres YouTube (étape 4, option --transcrire).
+# Facultatif : ≈ 450 Mo installés, plus le modèle « small » (≈ 480 Mo) téléchargé au premier usage.
+faster-whisper

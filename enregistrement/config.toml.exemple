@@ -1,0 +1,41 @@
+# Modèle de configuration de la veille : à copier en config.toml (propre à chaque machine,
+# non versionné) puis à adapter. Voir README.md, étape 7.
+# Configuration de la veille des lives YouTube.
+# Les chemins relatifs sont résolus par rapport au dossier de ce fichier.
+
+[chaine]
+# Chaîne de la Métropole de Lyon (une chaîne en direct 24h/24, ex. @franceinfo, pour tester).
+url = "https://www.youtube.com/@GrandLyonTV"
+
+[enregistrement]
+# Dans le dossier de données du projet : l'étape 1 du flux de traitement y prend la vidéo
+# de chaque séance et la range dans donnees/seances/<instance>/<date>/video/.
+dossier = "../donnees/enregistrements"
+hauteur_max = 720
+# Récupère le live depuis son début même s'il est détecté en retard.
+depuis_le_debut = true
+# Fichier de cookies au format Netscape, souvent nécessaire depuis un VPS
+# (YouTube y demande de « confirmer que vous n'êtes pas un robot »). Vide = aucun.
+cookies = ""
+# En dessous de ce seuil (Go libres), une alerte est émise au lancement d'un enregistrement.
+espace_disque_min_go = 15
+
+[surveillance]
+fuseau = "Europe/Paris"
+# Intervalle entre deux vérifications, en secondes.
+intervalle_normal = 3600
+intervalle_seance = 60
+# Fenêtre de surveillance rapprochée autour de chaque séance.
+minutes_avant_seance = 60
+heures_apres_seance = 14
+# Dates et heures (fuseau ci-dessus) des séances connues.
+seances = [
+    # "2026-10-05 09:00",
+]
+
+[notifications]
+# URL d'un sujet ntfy (https://ntfy.sh/un-sujet-difficile-a-deviner). Vide = désactivé.
+ntfy_url = ""
+
+[journal]
+dossier = "logs"

@@ -1,0 +1,11 @@
+# Mises à jour proposées en pull request (vers main), une fois par semaine.
+version: 2
+updates:
+  - package-ecosystem: pip
+    directory: /
+    schedule:
+      interval: weekly
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly

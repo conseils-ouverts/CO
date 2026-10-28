@@ -1,0 +1,79 @@
+"""Connexion à la base SQLite et petites fonctions d'écriture."""
+
+import sqlite3
+import tomllib
+from pathlib import Path
+
+SCHEMA = Path(__file__).resolve().parent.parent / "schema.sql"
+REFERENTIEL = Path(__file__).resolve().parent.parent / "thematiques.toml"
+
+
+def connect(path: Path) -> sqlite3.Connection:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(path)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA foreign_keys = ON")
+    _migrate(conn)
+    conn.executescript(SCHEMA.read_text())
+    with conn:
+        load_referentiel(conn)
+        if conn.execute("SELECT NOT EXISTS (SELECT 1 FROM deliberation_division) "
+                        "AND EXISTS (SELECT 1 FROM deliberation)").fetchone()[0]:
+            calculer_divisions(conn)
+    return conn
+
+
+def calculer_divisions(conn: sqlite3.Connection) -> int:
+    """Recopie le score de division de toutes les délibérations (vue → table lue par le site)."""
+    conn.execute("DELETE FROM deliberation_division")
+    return conn.execute("INSERT INTO deliberation_division SELECT deliberation_id, scrutin_id, base, division, "
+                        "libelle FROM deliberation_division_calcul").rowcount
+
+
+def _migrate(conn: sqlite3.Connection) -> None:
+    """Tables dont la définition a changé. Les moments se recalculent (étape 7) : on repart de zéro."""
+    row = conn.execute("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'moment'").fetchone()
+    if row and "solennel" in row[0]:
+        conn.executescript("DROP TABLE moment_elu; DROP TABLE moment;")
+    elif row and "source" not in row[0]:
+        conn.execute("ALTER TABLE moment ADD COLUMN source TEXT NOT NULL DEFAULT 'pv' "
+                     "CHECK (source IN ('transcription', 'pv'))")
+    # Le score de division des délibérations, longtemps une vue, est devenu une table (copie de la vue).
+    if conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'view' AND name = 'deliberation_division'").fetchone():
+        conn.execute("DROP VIEW deliberation_division")
+    # L'indexation est passée de l'étape 8 à l'étape 9 (moments clés en 8).
+    if conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'journal'").fetchone():
+        with conn:
+            conn.execute("UPDATE journal SET etape = 9 WHERE nom = 'indexation' AND etape = 8")
+
+
+def load_referentiel(conn: sqlite3.Connection) -> None:
+    """Thématiques et types d'acte, depuis thematiques.toml (identifiés par leur slug)."""
+    data = tomllib.loads(REFERENTIEL.read_text())
+    for ordre, t in enumerate(data["thematique"], 1):
+        upsert(conn, "thematique", {"slug": t["slug"]},
+               {"libelle": t["libelle"], "description": t.get("description"), "ordre": ordre})
+    for ordre, t in enumerate(data["type_acte"], 1):
+        upsert(conn, "type_acte", {"slug": t["slug"]}, {"libelle": t["libelle"], "ordre": ordre})
+
+
+def upsert(conn: sqlite3.Connection, table: str, keys: dict, values: dict | None = None) -> int:
+    """Insère ou met à jour la ligne identifiée par `keys`, renvoie son id."""
+    values = values or {}
+    where = " AND ".join(f"{k} = ?" for k in keys)
+    row = conn.execute(f"SELECT id FROM {table} WHERE {where}", tuple(keys.values())).fetchone()
+    if row:
+        if values:
+            sets = ", ".join(f"{k} = ?" for k in values)
+            conn.execute(f"UPDATE {table} SET {sets} WHERE id = ?", (*values.values(), row[0]))
+        return row[0]
+    cols = {**keys, **values}
+    marks = ", ".join("?" for _ in cols)
+    cur = conn.execute(f"INSERT INTO {table} ({', '.join(cols)}) VALUES ({marks})", tuple(cols.values()))
+    return cur.lastrowid
+
+
+def insert(conn: sqlite3.Connection, table: str, values: dict) -> int:
+    marks = ", ".join("?" for _ in values)
+    cur = conn.execute(f"INSERT INTO {table} ({', '.join(values)}) VALUES ({marks})", tuple(values.values()))
+    return cur.lastrowid

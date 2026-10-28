@@ -1,0 +1,11 @@
+[Unit]
+Description=Redémarrage hebdomadaire de la veille (mise à jour de yt-dlp)
+
+[Timer]
+# Dimanche 4h, hors des séances. Un redémarrage en plein live reste sans perte :
+# l'enregistrement reprend depuis le début du live dans un nouveau fichier.
+OnCalendar=Sun *-*-* 04:00:00
+Persistent=true
+
+[Install]
+WantedBy=timers.target

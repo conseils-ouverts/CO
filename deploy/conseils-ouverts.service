@@ -1,0 +1,40 @@
+[Unit]
+Description=Conseils ouverts : API, MCP et site d'exploration des séances (derrière Apache)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=debian
+WorkingDirectory=/home/debian/Sources/conseils-ouverts
+# N'écoute que la machine elle-même : seul Apache (HTTPS) est exposé.
+ExecStart=/home/debian/Sources/conseils-ouverts/.venv/bin/python -m api --hote 127.0.0.1 --port 8042 --derriere-proxy
+Restart=on-failure
+RestartSec=5
+
+# L'API ne fait que lire : aucun droit d'écriture sur le dépôt ni ailleurs, et rien de ce
+# qu'elle lance ne peut gagner de privilèges (sudo inclus) si elle était compromise.
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=read-only
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+LockPersonality=true
+CapabilityBoundingSet=
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+# Un emballement (requêtes coûteuses en boucle) ne doit pas affamer la veille ni le traitement.
+MemoryMax=1G
+CPUQuota=150%
+
+[Install]
+WantedBy=multi-user.target

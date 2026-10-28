@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>API et MCP · Conseils ouverts</title>
+  <meta name="description" content="Réutiliser les données du Conseil de la Métropole de Lyon : API publique et serveur MCP.">
+  <link rel="stylesheet" href="/style.css">
+  <style>
+    .doc { max-width: 860px; }
+    .doc pre { background: var(--carte); border: 1px solid var(--trait); border-radius: 8px; padding: .8rem; overflow-x: auto; font-size: .85rem; }
+    .doc code { font-size: .9em; }
+    .doc table { margin: .6rem 0 1rem; }
+    .doc td:first-child { width: 38%; }
+    .doc td code { overflow-wrap: anywhere; }
+    .choix { display: flex; gap: .6rem; margin: .4rem 0 1rem; }
+    .choix a { padding: .3rem .8rem; border-radius: 999px; border: 1px solid var(--trait); }
+    .choix a.actif { background: var(--accent-fond); border-color: var(--accent); font-weight: 600; }
+  </style>
+</head>
+<body>
+  <header class="site">
+    <a class="logo" href="/">Conseils <span>ouverts</span></a>
+    <nav><a href="/#/seances">Séances</a><a href="/#/deliberations">Délibérations</a><a href="/documentation/" class="actif">API et MCP</a></nav>
+  </header>
+  <main class="doc">
+    <div class="choix"><a id="lien-api" href="?doc=api">API publique</a><a id="lien-mcp" href="?doc=mcp">Serveur MCP</a></div>
+    <article id="contenu"><p class="doux">Chargement…</p></article>
+  </main>
+  <footer class="site">Initiative citoyenne, apolitique et sourcée. Texte de cette page :
+    <a id="source" href="API.md">Markdown</a>. <a href="/mentions-legales.html">Mentions légales</a>.</footer>
+  <script src="/vendor/marked-12.0.2.min.js"></script>
+  <script src="documentation.js"></script>
+</body>
+</html>

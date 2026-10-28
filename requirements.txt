@@ -1,0 +1,13 @@
+# Plateforme (collecte des données). La veille des lives a ses propres
+# dépendances : voir enregistrement/requirements.txt.
+yt-dlp[default]
+# Runtime JavaScript exigé par yt-dlp pour YouTube, installé dans le venv.
+deno
+requests
+beautifulsoup4
+pymupdf
+# API de la plateforme (api/)
+fastapi
+uvicorn[standard]
+# Serveur MCP (api/mcp_serveur.py) : API v2 du SDK (MCPServer).
+mcp>=2.3,<3

@@ -1,0 +1,42 @@
+# Intégration continue. Le serveur ne déploie un commit de la branche main que si le job
+# « tests » a réussi sur ce commit (voir deploy/deployer.sh).
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+# Lecture seule : la CI ne publie rien et ne détient aucun secret.
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    runs-on: ubuntu-24.04
+    steps:
+      # Actions figées par empreinte (une étiquette peut être déplacée par un attaquant).
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.13"
+          cache: pip
+      - run: pip install -r requirements.txt -r enregistrement/requirements.txt pytest
+      - run: python -m compileall -q api traitement enregistrement/veille_live
+      - run: python -m pytest -q tests
+
+  # Failles connues dans les dépendances : signalées, sans bloquer le déploiement.
+  audit:
+    runs-on: ubuntu-24.04
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.13"
+      - run: pip install pip-audit
+      - run: pip-audit -r requirements.txt -r enregistrement/requirements.txt

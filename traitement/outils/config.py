@@ -1,0 +1,34 @@
+"""Chemins et réglages du flux de traitement."""
+
+from dataclasses import dataclass
+from datetime import date
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent.parent
+
+INSTANCES = ("conseil", "commission_permanente")
+# Base SQLite, dans le dossier de données.
+BASE = "conseils-ouverts.sqlite"
+
+
+@dataclass(frozen=True)
+class Settings:
+    data_dir: Path
+    cookies: Path | None = None
+    tesseract: str | None = None
+
+    @property
+    def db_path(self) -> Path:
+        return self.data_dir / BASE
+
+    @property
+    def recordings_dir(self) -> Path:
+        """Vidéos enregistrées en direct par la veille (enregistrement/), en attente de rangement."""
+        return self.data_dir / "enregistrements"
+
+    def seance_dir(self, instance: str, day: date) -> Path:
+        return self.data_dir / "seances" / instance / day.isoformat()
+
+    def relative(self, path: Path) -> str:
+        """Chemin tel qu'enregistré en base : relatif au dossier de données."""
+        return path.resolve().relative_to(self.data_dir.resolve()).as_posix()

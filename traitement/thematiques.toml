@@ -1,0 +1,172 @@
+# Référentiel des thématiques grand public et des types d'acte.
+# Chargé en base à chaque ouverture (tables thematique et type_acte) : modifier ce fichier
+# suffit. Ne pas changer un `slug` existant, il sert d'identifiant stable.
+# Les descriptions servent aussi de consigne pour la classification automatique.
+#
+# Une délibération a une thématique principale et au plus deux secondaires.
+# Désignation de représentants dans un organisme : thématique principale = domaine de
+# l'organisme (un syndicat de rivière → eau-inondations) ; le type d'acte « designation »
+# permet de les filtrer.
+
+[[thematique]]
+slug = "budget-impots"
+libelle = "Budget et impôts"
+description = "Budget de la Métropole, taxes et taux d'imposition, dette, tarifs et redevances, dotations et recettes de l'État."
+
+[[thematique]]
+slug = "fonctionnement"
+libelle = "Fonctionnement de la Métropole"
+description = "Personnel, indemnités, groupes politiques, élections internes et désignations dans des organismes sans domaine propre (commissions d'achat, associations d'élus), comptes rendus des décisions du Président, services funéraires."
+
+[[thematique]]
+slug = "politique-generale"
+libelle = "Politique générale"
+description = "Prises de position de l'assemblée (vœux, motions), déclarations sur l'actualité ou les politiques nationales."
+
+[[thematique]]
+slug = "transports-mobilites"
+libelle = "Transports et mobilités"
+description = "Transports en commun, vélo, marche, zone à faibles émissions, gares, circulation et stationnement."
+
+[[thematique]]
+slug = "rues-espaces-publics"
+libelle = "Rues et espaces publics"
+description = "Aménagement et entretien des rues, places, parvis, ponts et tunnels ; domaine public de voirie."
+
+[[thematique]]
+slug = "logement"
+libelle = "Logement"
+description = "Logement social, aides à la pierre, copropriétés dégradées, accès au logement, rénovation des logements."
+
+[[thematique]]
+slug = "urbanisme-foncier"
+libelle = "Urbanisme et foncier"
+description = "Zones d'aménagement concerté, grands projets urbains, plan local d'urbanisme, achats, ventes et échanges de terrains et de bâtiments."
+
+[[thematique]]
+slug = "quartiers-prioritaires"
+libelle = "Quartiers prioritaires"
+description = "Renouvellement urbain (NPNRU), politique de la ville, quartiers prioritaires."
+
+[[thematique]]
+slug = "eau-inondations"
+libelle = "Eau et inondations"
+description = "Eau potable, assainissement, stations d'épuration, gestion des milieux aquatiques et prévention des inondations."
+
+[[thematique]]
+slug = "dechets-proprete"
+libelle = "Déchets et propreté"
+description = "Collecte et traitement des déchets, réemploi, économie circulaire, propreté."
+
+[[thematique]]
+slug = "energie-climat"
+libelle = "Énergie et climat"
+description = "Réseaux de chaleur, rénovation énergétique, achat et production d'énergie, adaptation au climat et surchauffe urbaine."
+
+[[thematique]]
+slug = "nature-agriculture-alimentation"
+libelle = "Nature, agriculture et alimentation"
+description = "Espaces naturels, végétalisation et trame verte, agriculture, alimentation, condition animale."
+
+[[thematique]]
+slug = "enfance-familles"
+libelle = "Enfance et familles"
+description = "Protection de l'enfance (aide sociale à l'enfance), protection maternelle et infantile, soutien aux familles."
+
+[[thematique]]
+slug = "personnes-agees-handicap"
+libelle = "Personnes âgées et handicap"
+description = "Autonomie, établissements et services pour personnes âgées ou en situation de handicap, aides et compensation."
+
+[[thematique]]
+slug = "sante"
+libelle = "Santé"
+description = "Santé publique, prévention, accès aux soins, santé environnementale."
+
+[[thematique]]
+slug = "solidarites-insertion"
+libelle = "Solidarités et insertion"
+description = "RSA, insertion, lutte contre la pauvreté et la précarité, accueil des gens du voyage, lutte contre les discriminations."
+
+[[thematique]]
+slug = "economie-emploi-numerique"
+libelle = "Économie, emploi et numérique"
+description = "Développement économique, commerce, emploi, enseignement supérieur et vie étudiante, numérique, fonds européens pour l'emploi."
+
+[[thematique]]
+slug = "europe-international"
+libelle = "Europe et international"
+description = "Fonds et programmes européens, coopérations avec d'autres villes ou pays, solidarité internationale."
+
+[[thematique]]
+slug = "colleges-education"
+libelle = "Collèges et éducation"
+description = "Collèges publics et privés, restauration scolaire, éducation."
+
+[[thematique]]
+slug = "culture-sport-patrimoine"
+libelle = "Culture, sport et patrimoine"
+description = "Équipements et événements culturels et sportifs, subventions aux associations, patrimoine."
+
+[[thematique]]
+slug = "secours-securite"
+libelle = "Secours et sécurité"
+description = "Service d'incendie et de secours (SDMIS), gestion des risques, sécurité."
+
+# Types d'acte : filtre indépendant des thématiques (un vœu peut aussi porter sur le sport).
+
+[[type_acte]]
+slug = "budget-fiscalite"
+libelle = "Budget, impôts et tarifs"
+
+[[type_acte]]
+slug = "plan-strategie"
+libelle = "Plan, schéma ou programme"
+
+[[type_acte]]
+slug = "contrat"
+libelle = "Contrat, marché ou délégation de service public"
+
+[[type_acte]]
+slug = "convention"
+libelle = "Convention ou partenariat"
+
+[[type_acte]]
+slug = "subvention"
+libelle = "Subvention ou aide"
+
+[[type_acte]]
+slug = "travaux"
+libelle = "Travaux et investissement"
+
+[[type_acte]]
+slug = "foncier"
+libelle = "Achat, vente ou échange de biens"
+
+[[type_acte]]
+slug = "designation"
+libelle = "Désignation d'élus"
+
+[[type_acte]]
+slug = "organisation-interne"
+libelle = "Personnel et organisation interne"
+
+[[type_acte]]
+slug = "voeu"
+libelle = "Vœu ou motion"
+
+[[type_acte]]
+slug = "information"
+libelle = "Compte rendu ou rapport pour information"
+
+[[type_acte]]
+slug = "avis"
+libelle = "Avis de la Métropole sur un projet porté par un autre acteur"
+
+[[type_acte]]
+slug = "gestion-courante"
+libelle = "Gestion courante (quitus, règlements, régularisations)"
+
+[[type_acte]]
+slug = "autre"
+libelle = "Autre"

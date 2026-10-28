@@ -1,0 +1,14 @@
+[Unit]
+Description=Conseils ouverts : sauvegarde quotidienne de la base et des classements
+
+[Service]
+Type=oneshot
+User=debian
+ExecStart=/home/debian/Sources/conseils-ouverts/deploy/sauvegarde.sh
+Nice=10
+IOSchedulingClass=idle
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=/home/debian/Sources/conseils-ouverts/donnees/sauvegardes
+PrivateTmp=true
