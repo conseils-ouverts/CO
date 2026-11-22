@@ -111,6 +111,11 @@ def _write(conn, seance_id: int, day, pv: ProcesVerbal, delib_ids: dict[str, int
     voeux = [d.numero for d in page.deliberations if cle(d.titre).startswith("voeu")]
     voeu_sections = iter(voeux)
 
+    # Statuts recalculés à chaque passage (résultat du PV, sinon vote final hors amendements) : sans
+    # cette remise à zéro, un statut faux posé par un passage précédent resterait figé (COALESCE).
+    # « Retirée » vient d'Agora (étape 2) et reste.
+    conn.execute("UPDATE deliberation SET statut = NULL WHERE seance_id = ? AND statut IS NOT 'retiree'", (seance_id,))
+
     ordre = 0
     for n, s in enumerate(deb.sections, 1):
         section_id = db.insert(conn, "section", {"seance_id": seance_id, "ordre": n, "titre": s.titre,
