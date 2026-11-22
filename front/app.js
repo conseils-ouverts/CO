@@ -69,7 +69,7 @@ const BarreVote = {
 
 // ── Accueil : moteur de recherche ─────────────────────────────────────────────────────
 const EXEMPLES = ["zone à faibles émissions", "logement social", "tramway", "collèges", "budget primitif"];
-const ONGLETS = { tout: "Tout", deliberations: "Délibérations", debats: "Débats" };
+const ONGLETS = { tout: "Tout", deliberations: "Délibérations", debats: "Débats", transcriptions: "Transcriptions" };
 const PAR_PAGE = 20;
 
 const Accueil = {
@@ -124,7 +124,7 @@ const Accueil = {
     <p v-if="!res" class="doux">Recherche…</p>
     <p v-else-if="!Object.values(res.totaux).some(n => n)" class="doux">Aucun résultat pour « {{ q }} ».
       Essayer moins de mots, ou un autre mot du même sujet.</p>
-    <template v-else><template v-for="t in (onglet === 'tout' ? ['deliberations', 'debats'] : [onglet])">
+    <template v-else><template v-for="t in (onglet === 'tout' ? ['deliberations', 'debats', 'transcriptions'] : [onglet])">
       <h2 v-if="onglet === 'tout' && res[t]?.length">{{ ONGLETS[t] }}</h2>
       <div v-for="x in res[t]" class="r">
         <template v-if="t === 'deliberations'">
@@ -132,11 +132,15 @@ const Accueil = {
             <span v-if="x.thematique_libelle"> · {{ x.thematique_libelle }}</span><span v-if="x.statut"> · {{ STATUTS[x.statut] }}</span></div>
           <a class="r-titre" :href="'#/deliberation/' + x.numero">{{ x.titre }}</a>
         </template>
-        <template v-else>
+        <template v-else-if="t === 'debats'">
           <div class="r-source">Débat · séance du {{ dateFr(x.date) }}<span v-if="x.page_pv"> · procès-verbal p. {{ x.page_pv }}</span></div>
           <a class="r-titre" :href="x.debut_ms != null ? lienVideo(x.seance_id, x.video_id, x.debut_ms) : '#/seance/' + x.seance_id">
             {{ x.elu || x.orateur || 'Débat' }}<span v-if="x.debut_ms != null"> · {{ temps(x.debut_ms) }}</span></a>
           <div class="petit doux">{{ x.section }}</div>
+        </template>
+        <template v-else>
+          <div class="r-source">Transcription de la vidéo · séance du {{ dateFr(x.date) }}<span v-if="x.partie > 1"> · partie {{ x.partie }}</span></div>
+          <a class="r-titre" :href="lienVideo(x.seance_id, x.video_id, x.debut_ms)">Passage à {{ temps(x.debut_ms) }}</a>
         </template>
         <div class="r-extrait" v-html="surligner(x.extrait)"></div>
       </div>
@@ -146,7 +150,8 @@ const Accueil = {
         <button class="bouton" :disabled="suite" @click="plus">Plus de résultats</button></p>
     </template></template>
     <p class="petit doux">Les débats viennent des procès-verbaux officiels ; chacun renvoie au passage de la vidéo.
-      Pour filtrer les délibérations par thème, type d'acte ou vote :
+      Pour les séances dont le procès-verbal n'est pas encore publié, on cherche dans la transcription automatique
+      de la vidéo, sans nom d'orateur. Pour filtrer les délibérations par thème, type d'acte ou vote :
       <a :href="'#/deliberations?q=' + encodeURIComponent(q)">page Délibérations</a>.</p>
   </section>`,
 };
@@ -185,7 +190,7 @@ const Seance = {
       try {
         [s.value, texte.value] = await Promise.all([api(`seances/${id}`), api(`seances/${id}/transcription`)]);
         videoId.value = Number(route.query.v) || s.value.videos[0]?.id;
-        if (s.value.resume?.lignes.length) onglet.value = "resume";
+        if (s.value.resume?.paragraphes.length) onglet.value = "resume";
         else if (!s.value.chapitres.length) onglet.value = "deliberations";
         await nextTick();
         if (route.query.t) aller(Number(route.query.t), videoId.value, false);
@@ -292,7 +297,7 @@ const Seance = {
         </div>
         <p v-else class="note">Pas de vidéo pour cette séance.</p>
         <div class="onglets" role="tablist">
-          <button v-if="s.resume?.lignes.length" :class="{actif: onglet==='resume'}" @click="onglet='resume'">Résumé</button>
+          <button v-if="s.resume?.paragraphes.length" :class="{actif: onglet==='resume'}" @click="onglet='resume'">Résumé</button>
           <button :class="{actif: onglet==='chapitres'}" @click="onglet='chapitres'">
             Chapitres{{ s.chapitres_exacts ? '' : ' provisoires' }} ({{ chapitres.length }})</button>
           <button v-if="s.moments_cles.length" :class="{actif: onglet==='cles'}" @click="onglet='cles'">Moments clés{{ s.moments_cles_provisoires ? ' provisoires' : '' }} ({{ s.moments_cles.length }})</button>
@@ -301,16 +306,12 @@ const Seance = {
           <button :class="{actif: onglet==='documents'}" @click="onglet='documents'">Documents</button>
         </div>
         <div v-if="onglet==='resume' && s.resume">
-          <ul class="liste resume">
-            <li v-for="l in s.resume.lignes">
-              <button v-if="l.instant_ms != null" class="temps" @click="aller(l.instant_ms, l.video_id)"
-                :title="'Voir le passage à ' + temps(l.instant_ms)">{{ temps(l.instant_ms) }}</button>
-              {{ l.texte }}
-            </li>
-          </ul>
-          <p class="doux petit">Résumé écrit automatiquement par un modèle de langue à partir de la transcription
-            de la vidéo, avec la consigne de rester neutre et factuel. Chaque ligne renvoie au passage dont elle est
-            tirée. Il peut contenir des erreurs : la vidéo et les documents officiels font foi.</p>
+          <div class="resume"><p v-for="p in s.resume.paragraphes">{{ p }}</p></div>
+          <p class="doux petit">Résumé écrit automatiquement par un modèle de langue, avec la consigne de rester
+            neutre et factuel, à partir de la transcription de la vidéo{{ s.resume.source.includes('délibérations')
+            ? ' et des délibérations publiées' + (s.resume.source.includes('votes') ? ' (résultats et votes des groupes)' : '') : '' }}.
+            Il peut contenir des erreurs : la vidéo et les documents officiels font foi. Pour retrouver un passage :
+            onglets Chapitres et Délibérations.</p>
         </div>
         <div v-if="onglet==='chapitres'">
           <p v-if="!s.chapitres_exacts && chapitres.length" class="doux petit">Chapitres provisoires, repérés dans la

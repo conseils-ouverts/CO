@@ -41,6 +41,10 @@ def _migrate(conn: sqlite3.Connection) -> None:
     # Le score de division des délibérations, longtemps une vue, est devenu une table (copie de la vue).
     if conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'view' AND name = 'deliberation_division'").fetchone():
         conn.execute("DROP VIEW deliberation_division")
+    # Résumé : lignes horodatées (resume_ligne), puis paragraphes (resume.texte). Il se recalcule (étape 10).
+    colonnes = {c[1] for c in conn.execute("PRAGMA table_info(resume)")}
+    if colonnes and "texte" not in colonnes:
+        conn.executescript("DROP TABLE IF EXISTS resume_ligne; DROP TABLE resume;")
     # L'indexation est passée de l'étape 8 à l'étape 9 (moments clés en 8).
     if conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'journal'").fetchone():
         with conn:

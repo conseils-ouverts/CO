@@ -262,22 +262,15 @@ CREATE TABLE IF NOT EXISTS moment_cle (
     source           TEXT NOT NULL CHECK (source IN ('transcription', 'pv'))
 );
 
--- Résumé de la séance, écrit par un modèle de langue d'après la transcription de la vidéo (étape 10).
+-- Résumé de la séance, écrit par un modèle de langue d'après la transcription de la vidéo et les
+-- délibérations publiées (étape 10).
 CREATE TABLE IF NOT EXISTS resume (
     seance_id   INTEGER PRIMARY KEY REFERENCES seance(id) ON DELETE CASCADE,
-    source      TEXT NOT NULL,                -- origine du texte résumé (video.transcription : youtube, whisper-small…)
+    texte       TEXT NOT NULL,                -- 1 à 4 paragraphes séparés par une ligne vide
+    source      TEXT NOT NULL,                -- textes résumés : « transcription », « transcription, délibérations, votes »
     modele      TEXT NOT NULL,
-    empreinte   TEXT NOT NULL,                -- empreinte du texte et des consignes : inchangée → pas refait
+    empreinte   TEXT NOT NULL,                -- empreinte des textes et des consignes : inchangée → pas refait
     cree_le     TEXT NOT NULL
-);
--- Une ligne du résumé, avec le passage de la vidéo qui la source.
-CREATE TABLE IF NOT EXISTS resume_ligne (
-    seance_id   INTEGER NOT NULL REFERENCES resume(seance_id) ON DELETE CASCADE,
-    ordre       INTEGER NOT NULL,
-    texte       TEXT NOT NULL,
-    video_id    INTEGER REFERENCES video(id) ON DELETE SET NULL,
-    instant_ms  INTEGER,
-    PRIMARY KEY (seance_id, ordre)
 );
 
 -- Journal du flux de traitement : une ligne par exécution d'étape (voir traitement/flux.py).

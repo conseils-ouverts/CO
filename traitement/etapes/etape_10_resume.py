@@ -1,19 +1,23 @@
-"""Étape 10 — Résumé : quelques lignes neutres et factuelles sur la séance, chacune sourcée.
+"""Étape 10 — Résumé : un à quatre paragraphes neutres et factuels sur la séance.
 
 Entrées : texte horodaté de la vidéo (table sous_titre, étape 4 : sous-titres YouTube ou
-transcription Whisper). Sorties : resume, resume_ligne (au plus 15 lignes, chacune rattachée à
-l'instant de la vidéo d'où elle vient). Dès le niveau 1 : il suffit que la transcription existe.
+transcription Whisper) ; dès qu'elles sont publiées, les délibérations (étape 2), leur classement
+(5), leurs votes par groupe (PV, étape 3) et les moments clés (8). Sortie : table resume.
+Dès le niveau 1 : il suffit que la transcription existe ; le résumé est refait aux niveaux
+suivants, quand les délibérations puis les votes s'ajoutent.
 
 Un modèle de langue (API compatible OpenAI, voir traitement/outils/llm.py) travaille en deux temps :
 1. la vidéo est découpée en extraits de 30 min ; pour chacun, le modèle relève au plus
-   6 faits datés (décisions, débats et positions exprimées, annonces) ;
-2. à partir de tous ces faits, numérotés, il écrit le résumé : une phrase par ligne, chacune
-   appuyée sur un fait, ce qui donne l'instant de la vidéo à citer comme source.
+   6 faits (décisions, débats et positions exprimées, annonces) ;
+2. à partir de ces faits et des dossiers marquants de la séance (moments clés, votes partagés,
+   dossiers débattus), il écrit le résumé : les décisions, les points clés, les positions des
+   groupes. Nombre de paragraphes selon le nombre de délibérations et de dossiers marquants
+   (voir nb_paragraphes).
 Consignes de neutralité aux deux temps (pas de jugement ni d'adjectif qui qualifie, positions
-attribuées à qui les exprime, critique et réponse rapportées ensemble, rien d'inventé).
+attribuées à une fonction ou à un groupe, critique et réponse rapportées ensemble, rien d'inventé).
 
 Les faits de chaque extrait sont gardés en cache (donnees/seances/<instance>/<date>/resume/),
-et le résumé n'est refait que si le texte de la vidéo ou les consignes ont changé (empreinte).
+et le résumé n'est refait que si ses entrées ou les consignes ont changé (empreinte).
 Sans modèle configuré (LLM_URL, LLM_CLE), l'étape est ignorée.
 """
 
@@ -32,11 +36,12 @@ TITRE = "Résumé de la séance"
 NIVEAU = 1
 log = logging.getLogger(__name__)
 
-VERSION = 1                    # à augmenter quand les consignes changent : tout est refait
+VERSION = 1                    # consignes des extraits : l'augmenter refait aussi le relevé des faits
+VERSION_REDACTION = 3          # consignes du résumé : l'augmenter refait seulement la rédaction
 EXTRAIT_MS = 30 * 60 * 1000
 PARAGRAPHE_MS = 30 * 1000
 FAITS_PAR_EXTRAIT = 6
-MAX_LIGNES = 15
+MAX_DOSSIERS = 15              # dossiers marquants transmis au modèle
 PAUSE_S = 1.0
 
 CONSIGNES_EXTRAIT = f"""Tu prépares le résumé d'une séance du Conseil de la Métropole de Lyon pour un site citoyen neutre, apolitique et factuel.
@@ -58,16 +63,29 @@ Règles :
 Réponds uniquement en JSON : {{"points": [{{"instant": "h:mm:ss", "fait": "..."}}]}}"""
 
 CONSIGNES_RESUME = """Tu écris le résumé d'une séance du Conseil de la Métropole de Lyon pour un site citoyen neutre, apolitique et factuel, lu par le grand public.
-Tu reçois les faits relevés dans la transcription de la vidéo, numérotés P1, P2…, dans l'ordre de la séance.
+Tu reçois les faits relevés dans la transcription de la vidéo, dans l'ordre de la séance, et, quand elles sont publiées, des données officielles sur les délibérations (nombre, dossiers marquants, résultats des votes par groupe).
 
-Écris le résumé en {min} à {max} lignes, dans l'ordre de la séance :
-- une ligne = une phrase de 30 mots au plus, appuyée sur un seul fait dont tu donnes le numéro ;
-- garde ce qui compte pour un habitant : principales décisions, sujets les plus débattus et positions exprimées, annonces ; laisse de côté la procédure et les dossiers secondaires ;
-- neutralité : aucun jugement ni adjectif qui qualifie, aucune intention prêtée, chaque position attribuée à qui l'exprime (fonction ou groupe politique, jamais le nom d'un élu), équilibre entre les positions rapportées (une critique et sa réponse) ;
-- n'ajoute rien qui ne figure pas dans les faits ; présent de narration, français courant, sans jargon administratif ni sigle non expliqué ;
-- la reconnaissance vocale déforme certains noms : écris correctement une commune ou un lieu de la Métropole de Lyon seulement si tu es sûr de la correction, sinon ne le cite pas.
+Écris {consigne_paragraphes}, en prose, sans titre ni liste :
+- les décisions prises, en commençant par les plus importantes pour les habitants (montants, effets concrets) ;
+- les points clés des débats et les positions des groupes politiques ou de l'exécutif sur ces dossiers (pour, contre, abstention, arguments principaux) ;
+- les annonces et faits de séance notables, s'il y en a.
+Chaque paragraphe : 3 à 5 phrases, 110 mots au plus.
 
-Réponds uniquement en JSON : {{"lignes": [{{"texte": "...", "point": "P1"}}]}}"""
+Règles :
+- Neutralité : aucun jugement ni adjectif qui qualifie un débat, une décision ou une position (houleux, vif, tendu, polémique, ambitieux, historique, salué…), aucune intention prêtée ; verbes neutres pour rapporter une position (dit, estime, critique, demande, soutient, s'oppose, vote pour ou contre) ; équilibre entre les positions rapportées (une critique et sa réponse).
+- Chaque position est attribuée à qui l'exprime : l'exécutif (le président, un vice-président) ou un groupe politique désigné par son nom exact, jamais « la droite », « la gauche » ni le nom d'un élu. N'attribue une position, une proposition ou un vote à un groupe que si les faits ou les données officielles le disent explicitement.
+- Les décisions sont prises par le Conseil (le président ne fait qu'annoncer le résultat). Les données officielles (résultats, votes par groupe) priment sur la transcription en cas de désaccord.
+- N'ajoute rien qui ne figure pas dans ce que tu reçois ; passé composé, français courant, sans jargon administratif ni sigle non expliqué.
+- La reconnaissance vocale déforme certains noms : écris correctement une commune ou un lieu de la Métropole de Lyon seulement si tu es sûr de la correction, sinon ne le cite pas.
+
+Réponds uniquement en JSON : {{"paragraphes": ["...", "..."]}}"""
+
+# Mots qui qualifient au lieu de rapporter : leur présence fait réécrire le résumé (une fois).
+INTERDITS = re.compile(r"\b(houleu\w*|vif|vive|vifs|vives|vivement|tendu\w*|polémique\w*|ambitieu\w*|historique\w*|"
+                       r"salu\w*|dénon\w*|fustig\w*|s'indign\w*|regrettabl\w*|courageu\w*|brillant\w*|"
+                       r"majeur\w*|déplor\w*|(?<!de )la droite|(?<!de )la gauche|l'extrême[ -](?:droite|gauche))\b", re.I)
+
+POSITIONS = {"contre": "contre", "abstention": "abstention", "ne_prend_pas_part": "ne prend pas part"}
 
 
 @dataclass
@@ -159,25 +177,89 @@ def faits_extrait(ex: Extrait, cache_dir) -> list[Fait]:
     return faits
 
 
-def rediger(titre: str, duree_ms: int, faits: list[Fait], plusieurs_parties: bool) -> list[tuple[str, Fait]]:
-    """Résumé (texte, fait qui le source) à partir des faits numérotés."""
-    heures = duree_ms / 3_600_000
-    maxi = max(5, min(MAX_LIGNES, round(heures * 2) + 4))
-    consignes = CONSIGNES_RESUME.format(min=max(3, maxi // 2), max=maxi)
-    liste = "\n".join(f"P{i} [{f'partie {f.partie}, ' if plusieurs_parties else ''}{hms(f.instant_ms)}] {f.texte}"
-                      for i, f in enumerate(faits, 1))
-    rep = llm.appeler([{"role": "system", "content": consignes},
-                       {"role": "user", "content": f"{titre} (vidéo de {hms(duree_ms)}).\n\nFaits :\n{liste}"}])
-    lignes = []
-    for r in (rep.get("lignes") if isinstance(rep, dict) else None) or []:
-        if not isinstance(r, dict):
-            continue
-        texte = " ".join(str(r.get("texte", "")).split())
-        m = re.fullmatch(r"P?(\d+)", str(r.get("point", "")).strip())
-        if texte and m and 1 <= int(m[1]) <= len(faits):
-            lignes.append((texte[:400], faits[int(m[1]) - 1]))
-    lignes = lignes[:MAX_LIGNES]
-    return sorted(lignes, key=lambda x: (x[1].partie, x[1].instant_ms))   # ordre de la vidéo
+def dossiers(conn, seance_id: int) -> tuple[int, int, list[str]]:
+    """(nombre de délibérations, nombre de moments clés, description des dossiers marquants) :
+    moments clés, votes partagés et dossiers débattus, avec le résultat et le vote des groupes."""
+    nb = conn.execute("SELECT COUNT(*) FROM deliberation WHERE seance_id = ?", (seance_id,)).fetchone()[0]
+    rows = conn.execute("""
+        SELECT d.id, d.numero, d.titre, d.statut, d.resultat, d.debattue, dd.libelle AS division,
+               t.libelle AS theme, i.montant,
+               EXISTS (SELECT 1 FROM moment_cle mc WHERE mc.deliberation_id = d.id) AS cle
+        FROM deliberation d
+        LEFT JOIN deliberation_division dd ON dd.deliberation_id = d.id
+        LEFT JOIN deliberation_thematique dt ON dt.deliberation_id = d.id AND dt.principale = 1
+        LEFT JOIN thematique t ON t.id = dt.thematique_id
+        LEFT JOIN impact i ON i.deliberation_id = d.id
+        WHERE d.seance_id = ?
+          AND (EXISTS (SELECT 1 FROM moment_cle mc WHERE mc.deliberation_id = d.id)
+               OR dd.libelle IN ('clive', 'majorite_nette') OR d.debattue = 1)
+        ORDER BY cle DESC, dd.libelle = 'clive' DESC, dd.libelle = 'majorite_nette' DESC, i.montant DESC, d.numero
+        LIMIT ?""", (seance_id, MAX_DOSSIERS)).fetchall()
+    nb_cles = conn.execute("SELECT COUNT(*) FROM moment_cle WHERE seance_id = ?", (seance_id,)).fetchone()[0]
+    out = []
+    for r in rows:
+        titre = r["titre"] if len(r["titre"]) <= 220 else r["titre"][:217] + "…"
+        infos = [f"thème : {r['theme']}"] if r["theme"] else []
+        if r["montant"]:
+            infos.append(f"montant engagé : {r['montant'] / 1e6:.1f} M€".replace(".", ","))
+        resultat = r["resultat"] or {"adoptee": "adoptée", "rejetee": "rejetée", "retiree": "retirée"}.get(r["statut"])
+        if resultat:
+            infos.append(f"résultat : {resultat.rstrip('.')}")
+        groupes: dict[str, list[str]] = {}
+        for g in conn.execute("""
+                SELECT g.nom, sg.pour, sg.contre, sg.abstention, sg.ne_prend_pas_part
+                FROM scrutin s JOIN scrutin_groupe sg ON sg.scrutin_id = s.id JOIN groupe g ON g.id = sg.groupe_id
+                WHERE s.deliberation_id = ? AND s.objet NOT LIKE '%mendement%'
+                ORDER BY s.ordre DESC""", (r["id"],)):
+            for pos in POSITIONS:
+                if g[pos] and g[pos] >= max(g["pour"], g["contre"], g["abstention"], g["ne_prend_pas_part"]):
+                    groupes.setdefault(POSITIONS[pos], [])
+                    if g["nom"] not in groupes[POSITIONS[pos]]:
+                        groupes[POSITIONS[pos]].append(g["nom"])
+        if groupes:
+            infos.append("vote des groupes (les autres pour) : " + " ; ".join(f"{p} : {', '.join(n)}" for p, n in groupes.items()))
+        out.append(f"- {r['numero']} « {titre} » ({' ; '.join(infos)})" if infos else f"- {r['numero']} « {titre} »")
+    return nb, nb_cles, out
+
+
+def nb_paragraphes(nb_deliberations: int, nb_cles: int, duree_ms: int) -> int:
+    """1 à 4 paragraphes selon le nombre de délibérations et de dossiers marquants (moments clés) ;
+    avant leur publication (niveau 1), selon la durée de la séance."""
+    if nb_deliberations == 0:
+        n = 1 if duree_ms < 90 * 60_000 else 2 if duree_ms < 4 * 3_600_000 else 3
+    else:
+        n = 1 if nb_deliberations <= 5 else 2 if nb_deliberations <= 40 else 3 if nb_deliberations <= 150 else 4
+        n += nb_cles >= 10
+        n = max(n, 2 if duree_ms >= 90 * 60_000 else 1)
+    return min(n, 4)
+
+
+def rediger(titre: str, duree_ms: int, faits: list[Fait], nb: int, nb_cles: int, marquants: list[str]) -> list[str]:
+    n = nb_paragraphes(nb, nb_cles, duree_ms)
+    consigne = "un paragraphe" if n == 1 else f"de 1 à {n} paragraphes (moins si la séance a peu de contenu)"
+    entree = [f"{titre} (vidéo de {hms(duree_ms)}).",
+              "Faits relevés dans la transcription :\n" + "\n".join(f"- {f.texte}" for f in faits)]
+    if nb:
+        entree.append(f"Délibérations de la séance : {nb}, dont {nb_cles} repérées comme décisions à impact.")
+    if marquants:
+        entree.append("Dossiers marquants (données officielles) :\n" + "\n".join(marquants))
+    messages = [{"role": "system", "content": CONSIGNES_RESUME.format(consigne_paragraphes=consigne)},
+                {"role": "user", "content": "\n\n".join(entree)}]
+    for essai in range(2):
+        rep = llm.appeler(messages)
+        paragraphes = (rep.get("paragraphes") if isinstance(rep, dict) else None) or []
+        paragraphes = [p[:1500] for p in (" ".join(str(x).split()) for x in paragraphes if isinstance(x, str)) if p][:n]
+        mots = sorted({m.group(0).lower() for p in paragraphes for m in INTERDITS.finditer(p)})
+        if not mots or essai:
+            if mots:
+                log.warning("   mots qui qualifient encore présents : %s", ", ".join(mots))
+            return paragraphes
+        log.info("   réécriture demandée (mots qui qualifient : %s)", ", ".join(mots))
+        time.sleep(PAUSE_S)
+        messages += [{"role": "assistant", "content": json.dumps(rep, ensure_ascii=False)},
+                     {"role": "user", "content": f"Réécris le résumé sans ces mots ni leurs équivalents, qui qualifient ou "
+                                                 f"désignent mal les groupes : {', '.join(mots)}. Même format JSON."}]
+    return paragraphes
 
 
 def executer(ctx: Contexte) -> str:
@@ -189,12 +271,11 @@ def executer(ctx: Contexte) -> str:
     conf = llm.configuration()
     if conf is None:
         raise EtapeIgnoree("modèle de langue non configuré (LLM_URL, LLM_CLE : voir traitement/outils/llm.py)")
-    modele = conf[2]
-    empreinte = _empreinte(VERSION, CONSIGNES_RESUME, *(e.empreinte for e in exs))
+    nb, nb_cles, marquants = dossiers(conn, seance_id)
+    empreinte = _empreinte(VERSION_REDACTION, CONSIGNES_RESUME, nb, nb_cles, *marquants, *(e.empreinte for e in exs))
     deja = conn.execute("SELECT empreinte FROM resume WHERE seance_id = ?", (seance_id,)).fetchone()
     if deja and deja["empreinte"] == empreinte:
-        n = conn.execute("SELECT COUNT(*) FROM resume_ligne WHERE seance_id = ?", (seance_id,)).fetchone()[0]
-        return f"résumé déjà à jour ({n} lignes)"
+        raise EtapeIgnoree("résumé déjà à jour")
 
     cache_dir = ctx.dossier / "resume"
     faits: list[Fait] = []
@@ -209,28 +290,20 @@ def executer(ctx: Contexte) -> str:
     fin_par_video: dict[int, int] = {}
     for e in exs:
         fin_par_video[e.video_id] = max(fin_par_video.get(e.video_id, 0), e.fin_ms)
-    duree = sum(fin_par_video.values())
-    lignes = rediger(titre, duree, faits, len({e.video_id for e in exs}) > 1)
-    if not lignes:
-        raise RuntimeError("le modèle n'a renvoyé aucune ligne de résumé exploitable")
+    paragraphes = rediger(titre, sum(fin_par_video.values()), faits, nb, nb_cles, marquants)
+    if not paragraphes:
+        raise RuntimeError("le modèle n'a renvoyé aucun paragraphe de résumé exploitable")
 
-    source = conn.execute("SELECT transcription FROM video WHERE seance_id = ? AND transcription IS NOT NULL "
-                          "ORDER BY partie LIMIT 1", (seance_id,)).fetchone()
+    votes = conn.execute("SELECT 1 FROM scrutin WHERE seance_id = ? LIMIT 1", (seance_id,)).fetchone()
+    source = "transcription" + (", délibérations" if nb else "") + (", votes" if votes else "")
     with conn:
-        conn.execute("DELETE FROM resume WHERE seance_id = ?", (seance_id,))
-        conn.execute("INSERT INTO resume VALUES (?, ?, ?, ?, ?)", (
-            seance_id, source[0] if source else "transcription", modele, empreinte,
+        conn.execute("INSERT OR REPLACE INTO resume VALUES (?, ?, ?, ?, ?, ?)", (
+            seance_id, "\n\n".join(paragraphes), source, conf[2], empreinte,
             datetime.now().isoformat(timespec="seconds")))
-        conn.executemany("INSERT INTO resume_ligne VALUES (?, ?, ?, ?, ?)",
-                         [(seance_id, i, texte, f.video_id, f.instant_ms) for i, (texte, f) in enumerate(lignes, 1)])
-    return (f"{len(lignes)} lignes d'après {len(faits)} faits relevés dans {len(exs)} extraits "
-            f"({(time.monotonic() - t0) / 60:.0f} min)")
+    return (f"{len(paragraphes)} paragraphe(s) d'après {len(faits)} faits ({len(exs)} extraits) et "
+            f"{len(marquants)} dossiers marquants ({(time.monotonic() - t0) / 60:.0f} min)")
 
 
 def render(conn, seance_id: int) -> str:
-    rows = conn.execute("""SELECT r.texte, r.instant_ms, v.partie FROM resume_ligne r LEFT JOIN video v ON v.id = r.video_id
-                           WHERE r.seance_id = ? ORDER BY r.ordre""", (seance_id,)).fetchall()
-    if not rows:
-        return "Pas encore de résumé (étape 10)."
-    multi = len({r["partie"] for r in rows}) > 1
-    return "\n".join(f"[{f'p{r['partie']} ' if multi else ''}{hms(r['instant_ms'] or 0)}] {r['texte']}" for r in rows)
+    row = conn.execute("SELECT texte, source FROM resume WHERE seance_id = ?", (seance_id,)).fetchone()
+    return f"{row['texte']}\n\n(d'après : {row['source']})" if row else "Pas encore de résumé (étape 10)."

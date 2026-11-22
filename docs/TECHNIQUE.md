@@ -77,7 +77,7 @@ flowchart LR
 | 7 | Moments crousti | 2 | `etapes/etape_07_moments.py` | `moment`, `moment_elu` |
 | 8 | Moments clés | 2 | `etapes/etape_08_moments_cles.py` | `article`, `impact`, `moment_cle` ; cache `presse/<numero>-<empreinte>.xml` |
 | 9 | Indexation | 1 | `etapes/etape_09_indexation.py` | index de recherche plein texte (FTS5) |
-| 10 | Résumé | 1 | `etapes/etape_10_resume.py` | `resume`, `resume_ligne` (au plus 15 lignes sourcées) ; cache `resume/<empreinte>.json` |
+| 10 | Résumé | 1 | `etapes/etape_10_resume.py` | `resume` (1 à 4 paragraphes) ; cache des faits `resume/<empreinte>.json` |
 
 Une étape qui n'a rien à faire est **ignorée** sans interrompre le flux, en le disant : pas
 de texte pour la vidéo (étape 4), pas de fichier de classement (étape 5), ni PV ni repères
@@ -86,17 +86,22 @@ de texte pour la vidéo (étape 4), pas de fichier de classement (étape 5), ni 
 
 ### Résumé de la séance
 
-Dès que la vidéo a un texte (étape 4), l'étape 10 fait écrire un résumé de 15 lignes au plus
-par le modèle de langue (le même que pour le classement, `traitement/outils/llm.py` : variables
-`LLM_URL`, `LLM_CLE`, ou à défaut le fichier `~/.config/conseils-ouverts/llm.env`). En deux temps :
-la vidéo est découpée en extraits de 30 min dont le modèle relève au plus 6 faits datés, puis il
-rédige le résumé à partir de ces faits numérotés ; chaque ligne s'appuie sur un fait, donc sur
-un instant de la vidéo, affiché comme source sur le site (onglet « Résumé » sous la vidéo).
-Consignes : faits seulement, aucun jugement ni adjectif qui qualifie, positions attribuées à
-une fonction ou à un groupe (jamais au nom d'un élu, souvent mal reconnu par la transcription),
-critique et réponse rapportées ensemble, rien d'inventé. Le résumé n'est refait que si le texte
-de la vidéo ou les consignes changent (empreinte ; `VERSION` dans l'étape pour tout refaire).
-Mesure : ≈ 10 s par extrait de 30 min, soit ≈ 3 min pour une séance de 7 h 30.
+Dès que la vidéo a un texte (étape 4), l'étape 10 fait écrire par le modèle de langue (le même
+que pour le classement, `traitement/outils/llm.py` : variables `LLM_URL`, `LLM_CLE`, ou à défaut
+le fichier `~/.config/conseils-ouverts/llm.env`) un résumé de 1 à 4 paragraphes : décisions,
+points clés des débats, positions des groupes et de l'exécutif. En deux temps : la vidéo est
+découpée en extraits de 30 min dont le modèle relève au plus 6 faits, puis il rédige à partir
+de ces faits et, dès qu'elles sont publiées, des données officielles sur les dossiers marquants
+(moments clés, votes partagés, dossiers débattus : résultat, montant, vote des groupes). Le
+nombre de paragraphes suit le nombre de délibérations et de moments clés (`nb_paragraphes`).
+Le résumé est donc refait aux niveaux 2 et 3, quand ces données s'ajoutent.
+Consignes : faits seulement, aucun adjectif qui qualifie, verbes neutres, positions attribuées à
+l'exécutif ou à un groupe nommé (jamais au nom d'un élu, souvent mal reconnu par la
+transcription), critique et réponse rapportées ensemble, rien d'inventé ; un lexique
+(`INTERDITS`) fait réécrire une fois un résumé qui contient « houleux », « la droite »…
+Le résumé n'est refait que si ses entrées ou les consignes changent (empreinte ;
+`VERSION_REDACTION` pour refaire la rédaction, `VERSION` pour refaire aussi le relevé des faits).
+Mesure : ≈ 10 s par extrait de 30 min au premier passage, puis ≈ 10 à 25 s par rédaction.
 `python -m traitement resume <date>` l'affiche.
 
 ### Transcription de la vidéo
@@ -569,8 +574,6 @@ erDiagram
     seance ||--o{ moment_cle : "moments clés"
     deliberation ||--o| moment_cle : ""
     seance ||--o| resume : "résumé"
-    resume ||--o{ resume_ligne : "lignes"
-    video |o--o{ resume_ligne : "source"
     deliberation ||--o| classement : "classée"
     deliberation ||--o{ deliberation_thematique : "thématiques"
     thematique ||--o{ deliberation_thematique : ""
@@ -786,16 +789,10 @@ erDiagram
     }
     resume {
         int seance_id PK
-        text source "origine du texte : youtube, whisper-small…"
+        text texte "1 à 4 paragraphes"
+        text source "transcription, délibérations, votes"
         text modele
-        text empreinte "texte et consignes"
-    }
-    resume_ligne {
-        int seance_id PK
-        int ordre PK
-        text texte
-        int video_id FK
-        int instant_ms "passage source"
+        text empreinte "entrées et consignes"
     }
     thematique {
         int id PK
@@ -898,7 +895,7 @@ Quelques précisions :
   rejoint `moment_elu`. Type du moment = famille d'indices la plus lourde : *échange vif*,
   *réactions dans la salle*, *propos virulents*, *mise en cause*.
   `python -m traitement etape moments DATE` applique de nouveaux poids sans relancer le reste.
-- **Résumé** (tables `resume`, `resume_ligne`, étape 10) : voir « Résumé de la séance » plus haut.
+- **Résumé** (table `resume`, étape 10) : voir « Résumé de la séance » plus haut.
 - **Moments clés** (tables `article`, `impact`, `moment_cle`, étape 8) : décisions à impact,
   évaluées sur trois axes pour chaque délibération publiée. Une délibération devient un
   moment clé dès qu'un axe dépasse son seuil (seuils et lexiques en tête de

@@ -53,6 +53,7 @@ video { width: 100%; border-radius: var(--rayon); background: #000; aspect-ratio
 .liste { list-style: none; margin: 0; padding: 0; }
 .liste li { padding: .45rem .3rem; border-bottom: 1px solid var(--trait); }
 .liste li.actif { background: var(--accent-fond); }
+.resume p { margin: .9rem 0; line-height: 1.6; max-width: 70ch; }
 .temps { font-variant-numeric: tabular-nums; color: var(--accent); cursor: pointer; background: none; border: 0; padding: 0; margin-right: .5rem; }
 .defile { max-height: 70vh; overflow: auto; }
 .transcription .ligne { padding: .35rem .5rem; border-left: 3px solid transparent; }

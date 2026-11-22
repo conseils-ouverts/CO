@@ -92,10 +92,9 @@ def detail(seance_id: int, conn: sqlite3.Connection = Depends(connexion)) -> dic
     for d in documents:
         d["url"] = fichier_url(d.pop("fichier"))
 
-    resume = row(conn.execute("SELECT source, modele, cree_le FROM resume WHERE seance_id = ?", (seance_id,)))
+    resume = row(conn.execute("SELECT texte, source, modele, cree_le FROM resume WHERE seance_id = ?", (seance_id,)))
     if resume:
-        resume["lignes"] = rows(conn.execute(
-            "SELECT texte, video_id, instant_ms FROM resume_ligne WHERE seance_id = ? ORDER BY ordre", (seance_id,)))
+        resume["paragraphes"] = resume.pop("texte").split("\n\n")
 
     presences = dict(conn.execute("SELECT statut, COUNT(*) FROM presence WHERE seance_id = ? GROUP BY statut",
                                   (seance_id,)).fetchall())
