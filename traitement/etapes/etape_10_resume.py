@@ -37,7 +37,7 @@ NIVEAU = 1
 log = logging.getLogger(__name__)
 
 VERSION = 1                    # consignes des extraits : l'augmenter refait aussi le relevé des faits
-VERSION_REDACTION = 3          # consignes du résumé : l'augmenter refait seulement la rédaction
+VERSION_REDACTION = 4          # consignes du résumé : l'augmenter refait seulement la rédaction
 EXTRAIT_MS = 30 * 60 * 1000
 PARAGRAPHE_MS = 30 * 1000
 FAITS_PAR_EXTRAIT = 6
@@ -73,7 +73,7 @@ Chaque paragraphe : 3 à 5 phrases, 110 mots au plus.
 
 Règles :
 - Neutralité : aucun jugement ni adjectif qui qualifie un débat, une décision ou une position (houleux, vif, tendu, polémique, ambitieux, historique, salué…), aucune intention prêtée ; verbes neutres pour rapporter une position (dit, estime, critique, demande, soutient, s'oppose, vote pour ou contre) ; équilibre entre les positions rapportées (une critique et sa réponse).
-- Chaque position est attribuée à qui l'exprime : l'exécutif (le président, un vice-président) ou un groupe politique désigné par son nom exact, jamais « la droite », « la gauche » ni le nom d'un élu. N'attribue une position, une proposition ou un vote à un groupe que si les faits ou les données officielles le disent explicitement.
+- Chaque position est attribuée à qui l'exprime : l'exécutif (le président, un vice-président) ou un groupe politique désigné par son nom officiel (liste fournie), jamais « la droite », « la gauche » ni le nom d'un élu. La transcription déforme parfois le nom des groupes : si tu ne peux pas rattacher avec certitude un groupe cité à un nom officiel, ne cite pas ce groupe. N'attribue une position, une proposition ou un vote à un groupe que si les faits ou les données officielles le disent explicitement.
 - Les décisions sont prises par le Conseil (le président ne fait qu'annoncer le résultat). Les données officielles (résultats, votes par groupe) priment sur la transcription en cas de désaccord.
 - N'ajoute rien qui ne figure pas dans ce que tu reçois ; passé composé, français courant, sans jargon administratif ni sigle non expliqué.
 - La reconnaissance vocale déforme certains noms : écris correctement une commune ou un lieu de la Métropole de Lyon seulement si tu es sûr de la correction, sinon ne le cite pas.
@@ -84,6 +84,10 @@ Réponds uniquement en JSON : {{"paragraphes": ["...", "..."]}}"""
 INTERDITS = re.compile(r"\b(houleu\w*|vif|vive|vifs|vives|vivement|tendu\w*|polémique\w*|ambitieu\w*|historique\w*|"
                        r"salu\w*|dénon\w*|fustig\w*|s'indign\w*|regrettabl\w*|courageu\w*|brillant\w*|"
                        r"majeur\w*|déplor\w*|(?<!de )la droite|(?<!de )la gauche|l'extrême[ -](?:droite|gauche))\b", re.I)
+
+# Verbes chargés remplacés par un équivalent neutre, quand la réécriture ne les a pas ôtés.
+REMPLACEMENTS = [(re.compile(r"\bdénon(?:c|ç)(e|ent|é|ée|és|ées|er|ant|ait|aient)\b"), r"critiqu\1"),
+                 (re.compile(r"\bdénonciations?\b"), "critique")]
 
 POSITIONS = {"contre": "contre", "abstention": "abstention", "ne_prend_pas_part": "ne prend pas part"}
 
@@ -222,6 +226,32 @@ def dossiers(conn, seance_id: int) -> tuple[int, int, list[str]]:
     return nb, nb_cles, out
 
 
+def groupes(conn, seance_id: int) -> list[str]:
+    """Noms officiels des groupes politiques : ceux du PV de la séance (votes, présences), sinon ceux
+    du mandat en cours à la date de la séance."""
+    noms = [n for (n,) in conn.execute("""
+        SELECT DISTINCT g.nom FROM groupe g WHERE g.id IN (
+            SELECT groupe_id FROM presence WHERE seance_id = ?1
+            UNION SELECT sg.groupe_id FROM scrutin_groupe sg JOIN scrutin s ON s.id = sg.scrutin_id WHERE s.seance_id = ?1)
+        ORDER BY g.nom""", (seance_id,))]
+    if not noms:
+        noms = [n for (n,) in conn.execute("""
+            SELECT gp.nom FROM groupe_politique gp JOIN mandat m ON m.id = gp.mandat_id
+            JOIN seance s ON s.id = ? AND s.date >= m.installation AND (m.fin IS NULL OR s.date < m.fin)
+            ORDER BY gp.nom""", (seance_id,))]
+    return [n for n in noms if n and n.lower() != "non-inscrits"]
+
+
+def mots_qui_qualifient(paragraphes: list[str], noms_groupes: list[str]) -> list[str]:
+    """Mots du lexique INTERDITS, hors des noms officiels de groupes (« Socialistes, la gauche sociale… »)."""
+    out = set()
+    for p in paragraphes:
+        for nom in sorted(noms_groupes, key=len, reverse=True):
+            p = re.sub(re.escape(nom), " ", p, flags=re.I)
+        out |= {m.group(0).lower() for m in INTERDITS.finditer(p)}
+    return sorted(out)
+
+
 def nb_paragraphes(nb_deliberations: int, nb_cles: int, duree_ms: int) -> int:
     """1 à 4 paragraphes selon le nombre de délibérations et de dossiers marquants (moments clés) ;
     avant leur publication (niveau 1), selon la durée de la séance."""
@@ -234,7 +264,8 @@ def nb_paragraphes(nb_deliberations: int, nb_cles: int, duree_ms: int) -> int:
     return min(n, 4)
 
 
-def rediger(titre: str, duree_ms: int, faits: list[Fait], nb: int, nb_cles: int, marquants: list[str]) -> list[str]:
+def rediger(titre: str, duree_ms: int, faits: list[Fait], nb: int, nb_cles: int, marquants: list[str],
+            noms_groupes: list[str]) -> list[str]:
     n = nb_paragraphes(nb, nb_cles, duree_ms)
     consigne = "un paragraphe" if n == 1 else f"de 1 à {n} paragraphes (moins si la séance a peu de contenu)"
     entree = [f"{titre} (vidéo de {hms(duree_ms)}).",
@@ -243,13 +274,17 @@ def rediger(titre: str, duree_ms: int, faits: list[Fait], nb: int, nb_cles: int,
         entree.append(f"Délibérations de la séance : {nb}, dont {nb_cles} repérées comme décisions à impact.")
     if marquants:
         entree.append("Dossiers marquants (données officielles) :\n" + "\n".join(marquants))
+    if noms_groupes:
+        entree.append("Groupes politiques (noms officiels) : " + " ; ".join(noms_groupes) + ".")
     messages = [{"role": "system", "content": CONSIGNES_RESUME.format(consigne_paragraphes=consigne)},
                 {"role": "user", "content": "\n\n".join(entree)}]
     meilleur: tuple[int, list[str]] | None = None          # (nombre de mots qui qualifient, paragraphes)
     for essai in range(3):
         rep = llm.appeler(messages)
         paragraphes = [p[:1500] for p in (" ".join(x.split()) for x in _lire_paragraphes(rep)) if p][:n]
-        mots = sorted({m.group(0).lower() for p in paragraphes for m in INTERDITS.finditer(p)})
+        for motif, remplacement in REMPLACEMENTS:
+            paragraphes = [motif.sub(remplacement, p) for p in paragraphes]
+        mots = mots_qui_qualifient(paragraphes, noms_groupes)
         if paragraphes and (meilleur is None or len(mots) < meilleur[0]):
             meilleur = (len(mots), paragraphes)
         if paragraphes and not mots:
@@ -291,7 +326,9 @@ def executer(ctx: Contexte) -> str:
     if conf is None:
         raise EtapeIgnoree("modèle de langue non configuré (LLM_URL, LLM_CLE : voir traitement/outils/llm.py)")
     nb, nb_cles, marquants = dossiers(conn, seance_id)
-    empreinte = _empreinte(VERSION_REDACTION, CONSIGNES_RESUME, nb, nb_cles, *marquants, *(e.empreinte for e in exs))
+    noms_groupes = groupes(conn, seance_id)
+    empreinte = _empreinte(VERSION_REDACTION, CONSIGNES_RESUME, nb, nb_cles, *marquants, *noms_groupes,
+                           *(e.empreinte for e in exs))
     deja = conn.execute("SELECT empreinte FROM resume WHERE seance_id = ?", (seance_id,)).fetchone()
     if deja and deja["empreinte"] == empreinte:
         raise EtapeIgnoree("résumé déjà à jour")
@@ -309,7 +346,7 @@ def executer(ctx: Contexte) -> str:
     fin_par_video: dict[int, int] = {}
     for e in exs:
         fin_par_video[e.video_id] = max(fin_par_video.get(e.video_id, 0), e.fin_ms)
-    paragraphes = rediger(titre, sum(fin_par_video.values()), faits, nb, nb_cles, marquants)
+    paragraphes = rediger(titre, sum(fin_par_video.values()), faits, nb, nb_cles, marquants, noms_groupes)
     if not paragraphes:
         raise RuntimeError("le modèle n'a renvoyé aucun paragraphe de résumé exploitable")
 
