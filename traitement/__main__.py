@@ -14,6 +14,7 @@ Consultation :
     python -m traitement chapitres 2025-12-15           chapitres de la vidéo
     python -m traitement moments 2025-12-15             moments crousti
     python -m traitement moments-cles 2025-12-15        moments clés (décisions à impact)
+    python -m traitement resume 2025-12-15              résumé de la séance
 """
 
 import argparse
@@ -26,6 +27,7 @@ from . import flux
 from .etapes import etape_06_chapitrage as chapitrage
 from .etapes import etape_07_moments as moments
 from .etapes import etape_08_moments_cles as moments_cles
+from .etapes import etape_10_resume as resume
 from .outils import reseau
 from .outils.config import INSTANCES, ROOT, Settings
 from .sources import agora
@@ -109,6 +111,7 @@ def main() -> int:
 
     seance_args(sub.add_parser("moments", help="affiche les moments crousti d'une séance"))
     seance_args(sub.add_parser("moments-cles", help="affiche les moments clés (décisions à impact) d'une séance"))
+    seance_args(sub.add_parser("resume", help="affiche le résumé d'une séance"))
 
     args = parser.parse_args()
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO,
@@ -155,6 +158,8 @@ def main() -> int:
             print(chapitrage.render(ctx.conn, seance_id, args.par, votes=not args.sans_votes, youtube=args.youtube))
         elif args.commande == "moments-cles":
             print(moments_cles.render(ctx.conn, seance_id))
+        elif args.commande == "resume":
+            print(resume.render(ctx.conn, seance_id))
         else:
             print(moments.render(ctx.conn, seance_id))
         return 0

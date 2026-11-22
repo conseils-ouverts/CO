@@ -41,7 +41,7 @@ privée), 22/04/2026 au niveau 2, 15/12/2025 au niveau 3.
 
 ### Les étapes
 
-La veille continue (étape 0) enregistre les lives ; le flux de huit étapes numérotées est
+La veille continue (étape 0) enregistre les lives ; le flux de dix étapes numérotées est
 lancé à la main, à l'un des trois niveaux. Chaque étape lit ce que produisent les précédentes
 (fichiers de la séance, base SQLite), peut être relancée seule et est inscrite dans un
 journal. Une étape réservée à un niveau supérieur est ignorée.
@@ -61,7 +61,8 @@ flowchart LR
     S4 --> S7["7 · Moments crousti<br/><small>niveau 2</small>"]
     N[(Presse<br/>Google Actualités)] & S2 & S4 --> S8["8 · Moments clés<br/><small>niveau 2</small>"]
     S3 & S4 & S2 --> S9["9 · Indexation"]
-    S6 & S7 & S8 & S9 --> P["Plateforme<br/><small>api/ et front/</small>"]
+    M[(Modèle de langue)] & S4 --> S10["10 · Résumé"]
+    S6 & S7 & S8 & S9 & S10 --> P["Plateforme<br/><small>api/ et front/</small>"]
 ```
 
 | N° | Étape | Dès le niveau | Fichier | Produit |
@@ -76,10 +77,27 @@ flowchart LR
 | 7 | Moments crousti | 2 | `etapes/etape_07_moments.py` | `moment`, `moment_elu` |
 | 8 | Moments clés | 2 | `etapes/etape_08_moments_cles.py` | `article`, `impact`, `moment_cle` ; cache `presse/<numero>-<empreinte>.xml` |
 | 9 | Indexation | 1 | `etapes/etape_09_indexation.py` | index de recherche plein texte (FTS5) |
+| 10 | Résumé | 1 | `etapes/etape_10_resume.py` | `resume`, `resume_ligne` (au plus 15 lignes sourcées) ; cache `resume/<empreinte>.json` |
 
 Une étape qui n'a rien à faire est **ignorée** sans interrompre le flux, en le disant : pas
 de texte pour la vidéo (étape 4), pas de fichier de classement (étape 5), ni PV ni repères
-(étape 6). Une étape en **erreur** arrête le flux.
+(étape 6), pas de transcription ou pas de modèle de langue configuré (étape 10). Une étape en
+**erreur** arrête le flux.
+
+### Résumé de la séance
+
+Dès que la vidéo a un texte (étape 4), l'étape 10 fait écrire un résumé de 15 lignes au plus
+par le modèle de langue (le même que pour le classement, `traitement/outils/llm.py` : variables
+`LLM_URL`, `LLM_CLE`, ou à défaut le fichier `~/.config/conseils-ouverts/llm.env`). En deux temps :
+la vidéo est découpée en extraits de 30 min dont le modèle relève au plus 6 faits datés, puis il
+rédige le résumé à partir de ces faits numérotés ; chaque ligne s'appuie sur un fait, donc sur
+un instant de la vidéo, affiché comme source sur le site (onglet « Résumé » sous la vidéo).
+Consignes : faits seulement, aucun jugement ni adjectif qui qualifie, positions attribuées à
+une fonction ou à un groupe (jamais au nom d'un élu, souvent mal reconnu par la transcription),
+critique et réponse rapportées ensemble, rien d'inventé. Le résumé n'est refait que si le texte
+de la vidéo ou les consignes changent (empreinte ; `VERSION` dans l'étape pour tout refaire).
+Mesure : ≈ 10 s par extrait de 30 min, soit ≈ 3 min pour une séance de 7 h 30.
+`python -m traitement resume <date>` l'affiche.
 
 ### Transcription de la vidéo
 
@@ -138,7 +156,8 @@ conseils-ouverts/
 │   │   ├── etape_06_chapitrage.py
 │   │   ├── etape_07_moments.py
 │   │   ├── etape_08_moments_cles.py
-│   │   └── etape_09_indexation.py
+│   │   ├── etape_09_indexation.py
+│   │   └── etape_10_resume.py
 │   ├── sources/            lecture des sources, sans base de données
 │   │   ├── agora.py        portail Agora : index des séances, page de séance
 │   │   ├── ordre_du_jour.py  ordre du jour : rubriques, commissions, rapports
@@ -549,6 +568,9 @@ erDiagram
     deliberation ||--o| impact : "impact"
     seance ||--o{ moment_cle : "moments clés"
     deliberation ||--o| moment_cle : ""
+    seance ||--o| resume : "résumé"
+    resume ||--o{ resume_ligne : "lignes"
+    video |o--o{ resume_ligne : "source"
     deliberation ||--o| classement : "classée"
     deliberation ||--o{ deliberation_thematique : "thématiques"
     thematique ||--o{ deliberation_thematique : ""
@@ -762,6 +784,19 @@ erDiagram
         text axes
         text source "transcription (provisoire) | pv"
     }
+    resume {
+        int seance_id PK
+        text source "origine du texte : youtube, whisper-small…"
+        text modele
+        text empreinte "texte et consignes"
+    }
+    resume_ligne {
+        int seance_id PK
+        int ordre PK
+        text texte
+        int video_id FK
+        int instant_ms "passage source"
+    }
     thematique {
         int id PK
         text slug UK
@@ -863,6 +898,7 @@ Quelques précisions :
   rejoint `moment_elu`. Type du moment = famille d'indices la plus lourde : *échange vif*,
   *réactions dans la salle*, *propos virulents*, *mise en cause*.
   `python -m traitement etape moments DATE` applique de nouveaux poids sans relancer le reste.
+- **Résumé** (tables `resume`, `resume_ligne`, étape 10) : voir « Résumé de la séance » plus haut.
 - **Moments clés** (tables `article`, `impact`, `moment_cle`, étape 8) : décisions à impact,
   évaluées sur trois axes pour chaque délibération publiée. Une délibération devient un
   moment clé dès qu'un axe dépasse son seuil (seuils et lexiques en tête de
@@ -877,7 +913,8 @@ Quelques précisions :
     la requête part de son objet dans le PV (le titre Agora ne dit que le groupe qui le présente). Seuil : 5 articles, ou 3 dont
     un dont le titre emploie le vocabulaire de la controverse (discorde, critique, dénonce…).
     La pertinence d'un article est jugée sur son titre seul : des articles sur le même lieu ou le
-    même public peuvent passer, d'où ces seuils exigeants et la liste des articles affichée.
+    même public peuvent passer, d'où ces seuils exigeants ; pour la même raison, le site n'affiche
+    pas la liste des articles (seulement leur nombre, sur la fiche de la délibération).
     Les recherches sont gardées dans `presse/<numero>-<empreinte de la requête>.xml` et relues
     tant que la fenêtre de 30 jours n'est pas close.
   - *Symbolique* : enjeu de transparence et de fonctionnement démocratique, lu dans le titre
@@ -925,5 +962,4 @@ FROM scrutin s JOIN video v ON v.seance_id = s.seance_id WHERE s.objet LIKE 'N°
   par mandat. Pas de référentiel pour le mandat 2014-2020 (séances d'avril et juin 2020) : ces
   séances n'ont ni groupe pour leurs élus présents, ni correspondance pour leurs groupes.
 
-À venir : classement des délibérations relu ou fait par un modèle de langue, résumés sourcés,
-score d'impact des délibérations.
+À venir : score d'impact des délibérations.

@@ -1,4 +1,4 @@
-"""Séances : liste, détail (vidéos, chapitres, moments, délibérations), transcription."""
+"""Séances : liste, détail (vidéos, résumé, chapitres, moments, délibérations), transcription."""
 
 import json
 import sqlite3
@@ -71,9 +71,6 @@ def detail(seance_id: int, conn: sqlite3.Connection = Depends(connexion)) -> dic
         WHERE m.seance_id = ? ORDER BY m.video_id IS NULL, m.debut_ms, d.numero""", (seance_id,)))
     for m in moments_cles:
         m["axes"] = json.loads(m["axes"])
-        m["articles"] = rows(conn.execute(
-            "SELECT a.titre, a.media, a.url, a.publie_le, a.debat FROM article a JOIN deliberation d ON d.id = a.deliberation_id "
-            "WHERE d.numero = ? ORDER BY a.publie_le", (m["numero"],)))
 
     deliberations = rows(conn.execute("""
         SELECT d.id, d.numero, d.titre, d.publication, d.rubrique, d.commission, d.statut, d.debattue,
@@ -95,13 +92,18 @@ def detail(seance_id: int, conn: sqlite3.Connection = Depends(connexion)) -> dic
     for d in documents:
         d["url"] = fichier_url(d.pop("fichier"))
 
+    resume = row(conn.execute("SELECT source, modele, cree_le FROM resume WHERE seance_id = ?", (seance_id,)))
+    if resume:
+        resume["lignes"] = rows(conn.execute(
+            "SELECT texte, video_id, instant_ms FROM resume_ligne WHERE seance_id = ? ORDER BY ordre", (seance_id,)))
+
     presences = dict(conn.execute("SELECT statut, COUNT(*) FROM presence WHERE seance_id = ? GROUP BY statut",
                                   (seance_id,)).fetchall())
     return {**s, "videos": videos, "chapitres_exacts": exact, "chapitres": chapitres, "moments": moments,
             "moments_provisoires": any(m["source"] == "transcription" for m in moments),
             "moments_cles": moments_cles,
             "moments_cles_provisoires": any(m["source"] == "transcription" for m in moments_cles),
-            "deliberations": deliberations, "documents": documents, "presences": presences}
+            "deliberations": deliberations, "documents": documents, "presences": presences, "resume": resume}
 
 
 @router.get("/{seance_id}/transcription")

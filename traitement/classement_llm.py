@@ -4,7 +4,7 @@
     python -m traitement.classement_llm classer [DATE …]    écrit classements/modele/conseil_<date>.csv
 
 Variables d'environnement : LLM_URL (adresse de l'API, ex. https://…/v1) et LLM_CLE, obligatoires ;
-LLM_MODELE (default).
+LLM_MODELE (default). Voir traitement/outils/llm.py.
 
 Pour chaque délibération, le modèle reçoit le titre, la commission et le début de l'exposé des
 motifs, avec le référentiel traitement/thematiques.toml et des exemples tirés de
@@ -19,16 +19,14 @@ import argparse
 import csv
 import json
 import logging
-import os
 import re
 import sqlite3
 import sys
 import time
 import tomllib
-import urllib.error
-import urllib.request
 from pathlib import Path
 
+from .outils import llm
 from .outils.config import BASE, ROOT
 
 log = logging.getLogger("traitement.classement_llm")
@@ -40,8 +38,6 @@ EXEMPLES = CLASSEMENTS / "conseil_2025-12-15.csv"
 SOURCE = "modele-de-langue"
 CHAMPS = ["numero", "type_acte", "thematique_principale", "thematiques_secondaires", "justification", "titre"]
 
-URL = os.environ.get("LLM_URL", "").rstrip("/")
-MODELE = os.environ.get("LLM_MODELE", "default")
 TAILLE_LOT = 8
 PAUSE_S = 1.0
 EXTRAIT = 600
@@ -114,20 +110,7 @@ def deliberations(conn: sqlite3.Connection, date: str) -> list[dict]:
 
 
 def appeler(messages: list[dict], cle: str, essais: int = 4) -> dict:
-    corps = json.dumps({"model": MODELE, "messages": messages, "temperature": 0,
-                        "response_format": {"type": "json_object"},
-                        "chat_template_kwargs": {"enable_thinking": False}}).encode()
-    for k in range(essais):
-        req = urllib.request.Request(f"{URL}/chat/completions", data=corps, headers={
-            "Authorization": f"Bearer {cle}", "Content-Type": "application/json"})
-        try:
-            with urllib.request.urlopen(req, timeout=300) as r:
-                return json.loads(json.load(r)["choices"][0]["message"]["content"])
-        except (urllib.error.URLError, TimeoutError, json.JSONDecodeError, KeyError) as e:
-            attente = 15 * 2 ** k
-            log.warning("Requête en échec (%s), nouvel essai dans %d s", e, attente)
-            time.sleep(attente)
-    raise RuntimeError("serveur du modèle injoignable")
+    return llm.appeler(messages, essais)
 
 
 def valider(r: dict, themes: dict, types: dict) -> dict | None:
@@ -238,9 +221,10 @@ def main() -> int:
     p.add_argument("--refaire", action="store_true", help="reclasser les séances déjà classées")
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)-7s %(message)s", datefmt="%H:%M:%S")
-    cle = os.environ.get("LLM_CLE")
-    if not URL or not cle:
+    conf = llm.configuration()
+    if conf is None:
         parser.error("variables LLM_URL et LLM_CLE obligatoires (adresse et clé du serveur du modèle)")
+    cle = conf[1]
     SORTIE.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(args.donnees / BASE)
     if args.commande == "evaluer":

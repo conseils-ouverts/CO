@@ -10,6 +10,7 @@ from .deliberations import fts_query
 router = APIRouter(prefix="/api/recherche", tags=["recherche"])
 
 TYPES = ("deliberations", "debats", "videos")
+PAR_DEFAUT = ("deliberations", "debats")      # onglets du moteur de recherche du site
 TABLES = {"deliberations": "recherche_deliberation", "debats": "recherche_intervention", "videos": "recherche_sous_titre"}
 
 REQUETES = {
@@ -41,9 +42,10 @@ REQUETES = {
 def recherche(q: str = Query(..., min_length=2), limite: int = Query(20, le=100), decalage: int = Query(0, ge=0),
               type: str | None = Query(None, pattern="^(deliberations|debats|videos)$"),
               conn: sqlite3.Connection = Depends(connexion)) -> dict:
-    """Les trois sources (ou une seule avec `type`), et le nombre total de résultats de chacune."""
+    """Délibérations et débats (ou une seule source avec `type`, dont « videos » : texte des vidéos,
+    plus proposé par le site), et le nombre total de résultats de chacune."""
     fq = fts_query(q)
-    types = (type,) if type else TYPES
+    types = (type,) if type else PAR_DEFAUT
     if not fq:
         return {t: [] for t in types} | {"totaux": {t: 0 for t in types}}
     out = {t: rows(conn.execute(REQUETES[t], (fq, limite, decalage))) for t in types}

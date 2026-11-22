@@ -69,7 +69,7 @@ const BarreVote = {
 
 // ── Accueil : moteur de recherche ─────────────────────────────────────────────────────
 const EXEMPLES = ["zone à faibles émissions", "logement social", "tramway", "collèges", "budget primitif"];
-const ONGLETS = { tout: "Tout", deliberations: "Délibérations", debats: "Débats", videos: "Vidéos" };
+const ONGLETS = { tout: "Tout", deliberations: "Délibérations", debats: "Débats" };
 const PAR_PAGE = 20;
 
 const Accueil = {
@@ -124,7 +124,7 @@ const Accueil = {
     <p v-if="!res" class="doux">Recherche…</p>
     <p v-else-if="!Object.values(res.totaux).some(n => n)" class="doux">Aucun résultat pour « {{ q }} ».
       Essayer moins de mots, ou un autre mot du même sujet.</p>
-    <template v-else><template v-for="t in (onglet === 'tout' ? ['deliberations', 'debats', 'videos'] : [onglet])">
+    <template v-else><template v-for="t in (onglet === 'tout' ? ['deliberations', 'debats'] : [onglet])">
       <h2 v-if="onglet === 'tout' && res[t]?.length">{{ ONGLETS[t] }}</h2>
       <div v-for="x in res[t]" class="r">
         <template v-if="t === 'deliberations'">
@@ -132,15 +132,11 @@ const Accueil = {
             <span v-if="x.thematique_libelle"> · {{ x.thematique_libelle }}</span><span v-if="x.statut"> · {{ STATUTS[x.statut] }}</span></div>
           <a class="r-titre" :href="'#/deliberation/' + x.numero">{{ x.titre }}</a>
         </template>
-        <template v-else-if="t === 'debats'">
+        <template v-else>
           <div class="r-source">Débat · séance du {{ dateFr(x.date) }}<span v-if="x.page_pv"> · procès-verbal p. {{ x.page_pv }}</span></div>
           <a class="r-titre" :href="x.debut_ms != null ? lienVideo(x.seance_id, x.video_id, x.debut_ms) : '#/seance/' + x.seance_id">
             {{ x.elu || x.orateur || 'Débat' }}<span v-if="x.debut_ms != null"> · {{ temps(x.debut_ms) }}</span></a>
           <div class="petit doux">{{ x.section }}</div>
-        </template>
-        <template v-else>
-          <div class="r-source">Vidéo · séance du {{ dateFr(x.date) }}<span v-if="x.partie > 1"> · partie {{ x.partie }}</span></div>
-          <a class="r-titre" :href="lienVideo(x.seance_id, x.video_id, x.debut_ms)">Passage à {{ temps(x.debut_ms) }}</a>
         </template>
         <div class="r-extrait" v-html="surligner(x.extrait)"></div>
       </div>
@@ -149,8 +145,8 @@ const Accueil = {
       <p v-if="onglet !== 'tout' && res.totaux[t] > res[t].length">
         <button class="bouton" :disabled="suite" @click="plus">Plus de résultats</button></p>
     </template></template>
-    <p class="petit doux">Les débats viennent des procès-verbaux officiels ; le texte des vidéos est une transcription
-      automatique, sans nom d'orateur. Pour filtrer les délibérations par thème, type d'acte ou vote :
+    <p class="petit doux">Les débats viennent des procès-verbaux officiels ; chacun renvoie au passage de la vidéo.
+      Pour filtrer les délibérations par thème, type d'acte ou vote :
       <a :href="'#/deliberations?q=' + encodeURIComponent(q)">page Délibérations</a>.</p>
   </section>`,
 };
@@ -189,7 +185,8 @@ const Seance = {
       try {
         [s.value, texte.value] = await Promise.all([api(`seances/${id}`), api(`seances/${id}/transcription`)]);
         videoId.value = Number(route.query.v) || s.value.videos[0]?.id;
-        if (!s.value.chapitres.length) onglet.value = "deliberations";
+        if (s.value.resume?.lignes.length) onglet.value = "resume";
+        else if (!s.value.chapitres.length) onglet.value = "deliberations";
         await nextTick();
         if (route.query.t) aller(Number(route.query.t), videoId.value, false);
       } catch (e) { erreur.value = e.message; }
@@ -295,12 +292,25 @@ const Seance = {
         </div>
         <p v-else class="note">Pas de vidéo pour cette séance.</p>
         <div class="onglets" role="tablist">
+          <button v-if="s.resume?.lignes.length" :class="{actif: onglet==='resume'}" @click="onglet='resume'">Résumé</button>
           <button :class="{actif: onglet==='chapitres'}" @click="onglet='chapitres'">
             Chapitres{{ s.chapitres_exacts ? '' : ' provisoires' }} ({{ chapitres.length }})</button>
           <button v-if="s.moments_cles.length" :class="{actif: onglet==='cles'}" @click="onglet='cles'">Moments clés{{ s.moments_cles_provisoires ? ' provisoires' : '' }} ({{ s.moments_cles.length }})</button>
           <button v-if="s.moments.length" :class="{actif: onglet==='moments'}" @click="onglet='moments'">Moments crousti{{ s.moments_provisoires ? ' provisoires' : '' }} ({{ s.moments.length }})</button>
           <button :class="{actif: onglet==='deliberations'}" @click="onglet='deliberations'">Délibérations ({{ s.deliberations.length }})</button>
           <button :class="{actif: onglet==='documents'}" @click="onglet='documents'">Documents</button>
+        </div>
+        <div v-if="onglet==='resume' && s.resume">
+          <ul class="liste resume">
+            <li v-for="l in s.resume.lignes">
+              <button v-if="l.instant_ms != null" class="temps" @click="aller(l.instant_ms, l.video_id)"
+                :title="'Voir le passage à ' + temps(l.instant_ms)">{{ temps(l.instant_ms) }}</button>
+              {{ l.texte }}
+            </li>
+          </ul>
+          <p class="doux petit">Résumé écrit automatiquement par un modèle de langue à partir de la transcription
+            de la vidéo, avec la consigne de rester neutre et factuel. Chaque ligne renvoie au passage dont elle est
+            tirée. Il peut contenir des erreurs : la vidéo et les documents officiels font foi.</p>
         </div>
         <div v-if="onglet==='chapitres'">
           <p v-if="!s.chapitres_exacts && chapitres.length" class="doux petit">Chapitres provisoires, repérés dans la
@@ -325,9 +335,6 @@ const Seance = {
             <div class="petit"><span v-for="a in m.axes" class="pastille">{{ AXES[a] }}</span>
               <span v-if="m.montant" class="doux"> · {{ euros(m.montant) }} engagés</span>
               <span v-if="m.symbolique" class="doux"> · {{ m.symbolique }}</span></div>
-            <ul v-if="m.articles.length"><li v-for="a in m.articles">{{ dateFr(a.publie_le) }} · {{ a.media }}
-              <span v-if="a.debat" class="pastille neutre">débat</span> :
-              <a :href="a.url" target="_blank" rel="noopener">{{ a.titre }}</a></li></ul>
           </div>
         </div>
         <div v-if="onglet==='moments'">
@@ -450,10 +457,7 @@ const Deliberation = {
           <p v-if="d.impact.montant">Montant engagé : <strong>{{ euros(d.impact.montant) }}</strong>
             <span class="doux petit"><br>« {{ d.impact.montant_extrait }} »</span></p>
           <p v-if="d.impact.symbolique">Enjeu démocratique : {{ d.impact.symbolique }}</p>
-          <p class="petit">Presse locale : {{ d.articles.length }} article(s)<span v-if="d.impact.debat_presse">, dont au moins un fait état d'un débat</span>.</p>
-          <ul v-if="d.articles.length" class="liste petit"><li v-for="a in d.articles">{{ dateFr(a.publie_le) }} · {{ a.media }}
-            <span v-if="a.debat" class="pastille neutre">débat</span> :
-            <a :href="a.url" target="_blank" rel="noopener">{{ a.titre }}</a></li></ul>
+          <p class="petit">Presse locale : {{ d.articles.length }} article(s) repéré(s) automatiquement d'après leur titre<span v-if="d.impact.debat_presse">, dont au moins un fait état d'un débat</span>.</p>
         </template>
         <h3>Documents</h3>
         <ul class="liste"><li v-for="doc in d.documents"><a :href="doc.url" target="_blank">{{ doc.titre }}</a>

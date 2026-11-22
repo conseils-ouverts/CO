@@ -94,7 +94,8 @@ Puis réimporter : `traitement niveau 3 2024-06-24 --depuis classement`.
    la veille et vérifier `veille --check`. Prévoir 1 Go de disque par heure de séance.
 2. **Le soir même** : vérifier l'enregistrement, puis lancer le niveau 1 avec la
    transcription (la vidéo est déjà privée, donc sans sous-titres YouTube ; quelques heures
-   sur un petit serveur, à laisser tourner la nuit) :
+   sur un petit serveur, à laisser tourner la nuit), suivie du résumé de la séance si le modèle
+   de langue est configuré (étape 10, quelques minutes) :
 
    ```bash
    veille-diag 2026-10-28
