@@ -245,21 +245,40 @@ def rediger(titre: str, duree_ms: int, faits: list[Fait], nb: int, nb_cles: int,
         entree.append("Dossiers marquants (données officielles) :\n" + "\n".join(marquants))
     messages = [{"role": "system", "content": CONSIGNES_RESUME.format(consigne_paragraphes=consigne)},
                 {"role": "user", "content": "\n\n".join(entree)}]
-    for essai in range(2):
+    meilleur: tuple[int, list[str]] | None = None          # (nombre de mots qui qualifient, paragraphes)
+    for essai in range(3):
         rep = llm.appeler(messages)
-        paragraphes = (rep.get("paragraphes") if isinstance(rep, dict) else None) or []
-        paragraphes = [p[:1500] for p in (" ".join(str(x).split()) for x in paragraphes if isinstance(x, str)) if p][:n]
+        paragraphes = [p[:1500] for p in (" ".join(x.split()) for x in _lire_paragraphes(rep)) if p][:n]
         mots = sorted({m.group(0).lower() for p in paragraphes for m in INTERDITS.finditer(p)})
-        if not mots or essai:
-            if mots:
-                log.warning("   mots qui qualifient encore présents : %s", ", ".join(mots))
-            return paragraphes
-        log.info("   réécriture demandée (mots qui qualifient : %s)", ", ".join(mots))
+        if paragraphes and (meilleur is None or len(mots) < meilleur[0]):
+            meilleur = (len(mots), paragraphes)
+        if paragraphes and not mots:
+            break
+        if essai == 2:
+            break
+        log.info("   réécriture demandée (%s)", ", ".join(mots) if mots else "réponse sans paragraphe")
         time.sleep(PAUSE_S)
+        relance = (f"Réécris le résumé sans ces mots ni leurs équivalents, qui qualifient ou désignent mal les groupes : "
+                    f"{', '.join(mots)}." if mots else "Ta réponse ne contient pas de paragraphe exploitable.")
         messages += [{"role": "assistant", "content": json.dumps(rep, ensure_ascii=False)},
-                     {"role": "user", "content": f"Réécris le résumé sans ces mots ni leurs équivalents, qui qualifient ou "
-                                                 f"désignent mal les groupes : {', '.join(mots)}. Même format JSON."}]
-    return paragraphes
+                     {"role": "user", "content": relance + ' Réponds uniquement en JSON : {"paragraphes": ["...", "..."]}'}]
+    if meilleur and meilleur[0]:
+        log.warning("   mots qui qualifient encore présents : %d", meilleur[0])
+    return meilleur[1] if meilleur else []
+
+
+def _lire_paragraphes(rep) -> list[str]:
+    """Paragraphes de la réponse : clé « paragraphes », sinon la première liste de textes, sinon un texte."""
+    if not isinstance(rep, dict):
+        return []
+    valeurs = [rep.get("paragraphes"), *rep.values()]
+    for v in valeurs:
+        if isinstance(v, list) and any(isinstance(x, str) and x.strip() for x in v):
+            return [x for x in v if isinstance(x, str)]
+    for v in valeurs:
+        if isinstance(v, str) and v.strip():
+            return v.split("\n\n")
+    return []
 
 
 def executer(ctx: Contexte) -> str:
