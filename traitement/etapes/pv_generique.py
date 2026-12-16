@@ -197,6 +197,15 @@ def lire(pdf, delibs: dict[str, str]) -> list[Point]:
             if p.type == "parole" and p.texte.startswith("«") and p.texte.endswith("»"):
                 p.texte = p.texte[1:-1].strip()
         pt.prises = [p for p in pt.prises if p.texte and not (p.type == "recit" and PRESENCES.match(p.texte))]
+    # Un numéro vu deux fois : la première occurrence est une entrée du sommaire, son contenu va au point précédent.
+    derniers = {pt.numero: i for i, pt in enumerate(points) if pt.numero}
+    for i in range(len(points) - 1, 0, -1):
+        if points[i].numero and derniers[points[i].numero] != i:
+            points[i - 1].prises += points.pop(i).prises
+    for pt in points[1:]:   # suite du titre coupée à la ligne (capitales), avant la première prise de parole
+        while (pt.titre == pt.titre.upper() and pt.prises and pt.prises[0].type == "recit"
+               and pt.prises[0].texte == pt.prises[0].texte.upper() and "ADOPT" not in pt.prises[0].texte):
+            pt.titre = f"{pt.titre} {pt.prises.pop(0).texte.strip(' -–')}".strip()
     # Avant la première prise de parole : couverture, liste des présents, sommaire.
     debut = next((i for i, p in enumerate(points[0].prises) if p.type == "parole"), len(points[0].prises))
     points[0].prises = points[0].prises[debut:]
