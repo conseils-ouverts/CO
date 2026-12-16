@@ -619,7 +619,7 @@ const Seance = {
       <aside class="carte">
         <div style="display:flex;justify-content:space-between;align-items:center;gap:.5rem;flex-wrap:wrap">
           <h2 style="margin:0">Transcription</h2>
-          <label class="petit doux"><input type="checkbox" v-model="suivre"> suivre la vidéo</label>
+          <label v-if="s.videos.length" class="petit doux"><input type="checkbox" v-model="suivre"> suivre la vidéo</label>
         </div>
         <p class="doux petit" v-if="texte">
           <template v-if="texte.source==='pv' && !s.videos.length">Verbatim du procès-verbal (pas de vidéo pour cette séance).</template>
