@@ -10,8 +10,9 @@ Conventions des résultats :
 
 import json
 import os
-import re
 import sqlite3
+
+from . import moteur
 
 SITE = os.environ.get("CONSEILS_OUVERTS_SITE", "https://conseils-ouverts.org").rstrip("/")
 LIMITE_MAX = 200
@@ -32,10 +33,10 @@ def _row(cur) -> dict | None:
     return dict(r) if r else None
 
 
-def fts(q: str | None) -> str | None:
-    """Saisie libre → requête FTS5 : chaque mot est un préfixe (« velo » trouve « vélos »)."""
-    mots = re.findall(r"\w+", q or "")
-    return " ".join(f'"{m}"*' for m in mots) or None
+def fts(q: str | None, conn: sqlite3.Connection | None = None) -> str | None:
+    """Saisie libre → requête FTS5 (voir moteur.py : tous les mots, avec leurs variantes)."""
+    r = moteur.requete(q, conn)
+    return r.match if r else None
 
 
 def youtube(youtube_id: str | None, ms: int | None = None) -> str | None:
@@ -132,7 +133,7 @@ def deliberations(conn, q: str | None = None, date: str | None = None, depuis: s
                   limite: int = 50, decalage: int = 0) -> dict:
     limite, decalage = _bornes(limite, decalage)
     where, params, join = ["1 = 1"], [], ""
-    if fq := fts(q):
+    if fq := fts(q, conn):
         join = "JOIN recherche_deliberation f ON f.rowid = d.id"
         where.append("recherche_deliberation MATCH ?")
         params.append(fq)
@@ -156,13 +157,16 @@ def deliberations(conn, q: str | None = None, date: str | None = None, depuis: s
         WHERE {' AND '.join(where)}"""
     total = conn.execute(f"SELECT count(*) {base}", params).fetchone()[0]
     extrait = "snippet(recherche_deliberation, 3, '«', '»', ' … ', 16)" if join else "NULL"
-    ordre = "bm25(recherche_deliberation)" if join else "s.date DESC, d.numero"
+    ordre, ordre_params = "s.date DESC, d.numero", []
+    if join:   # paliers et poids des colonnes : voir moteur.py
+        paliers, ordre_params = moteur.paliers("recherche_deliberation", moteur.requete(q, conn), titre="titre")
+        ordre = ", ".join([*paliers, "bm25(recherche_deliberation, 5, 10, 2, 1)", ordre])
     res = _rows(conn.execute(f"""
         SELECT d.numero, d.titre, s.date AS seance, d.commission, d.statut, d.resultat, d.rapporteur,
                t.slug AS thematique, ta.slug AS type_acte, c.source AS classement, dd.libelle AS division,
                (SELECT montant FROM impact i WHERE i.deliberation_id = d.id) AS montant_engage,
                {extrait} AS extrait
-        {base} ORDER BY {ordre} LIMIT ? OFFSET ?""", [*params, limite, decalage]))
+        {base} ORDER BY {ordre} LIMIT ? OFFSET ?""", [*params, *ordre_params, limite, decalage]))
     for d in res:
         d["sources"] = {"plateforme": f"{SITE}/#/deliberation/{d['numero']}"}
     return page(total, limite, decalage, res)
@@ -261,7 +265,7 @@ def interventions(conn, q: str | None = None, date: str | None = None, elu_id: i
     """Prises de parole des PV (verbatim officiel, avec l'orateur)."""
     limite, decalage = _bornes(limite, decalage)
     where, params, join = ["i.type = 'parole'"], [], ""
-    if fq := fts(q):
+    if fq := fts(q, conn):
         join = "JOIN recherche_intervention f ON f.rowid = i.id"
         where.append("recherche_intervention MATCH ?")
         params.append(fq)
@@ -296,7 +300,7 @@ def transcription(conn, date: str, instance: str = "conseil", debut_s: int = 0, 
     qui contiennent `q`."""
     sid = _seance_id(conn, date, instance)["id"]
     limite = max(1, min(limite, LIMITE_MAX))
-    if fq := fts(q):
+    if fq := fts(q, conn):
         res = _rows(conn.execute("""
             SELECT v.youtube_id, v.partie, st.debut_ms, st.fin_ms, st.texte FROM recherche_sous_titre f
             JOIN sous_titre st ON st.id = f.rowid JOIN video v ON v.id = st.video_id
@@ -473,7 +477,7 @@ def recherche(conn, q: str, limite: int = 10) -> dict:
                 SELECT se.date AS seance, v.youtube_id, st.debut_ms, snippet(recherche_sous_titre, 0, '«', '»', ' … ', 20) AS extrait
                 FROM recherche_sous_titre f JOIN sous_titre st ON st.id = f.rowid JOIN video v ON v.id = st.video_id
                 JOIN seance se ON se.id = v.seance_id WHERE recherche_sous_titre MATCH ?
-                ORDER BY bm25(recherche_sous_titre) LIMIT ?""", (fts(q), limite)))}
+                ORDER BY bm25(recherche_sous_titre) LIMIT ?""", (fts(q, conn), limite)))}
 
 
 def statistiques(conn) -> dict:

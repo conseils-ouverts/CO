@@ -41,9 +41,13 @@ portail de la Métropole), `plateforme` (page de conseils-ouverts.org).
 **Pagination.** Les listes renvoient `{"total", "limite", "decalage", "resultats"}`. `limite`
 vaut 50 par défaut (200 au plus) ; `decalage` donne le nombre de résultats à sauter.
 
-**Recherche.** Le paramètre `q` cherche des mots (insensible aux accents et à la casse, chaque
-mot compte comme un début de mot : `velo` trouve « vélos »). Les résultats sont alors classés par
-pertinence, avec un `extrait` où les mots trouvés sont entre « ».
+**Recherche.** Le paramètre `q` cherche des mots, tous requis, insensible aux accents et à la
+casse ; chaque mot trouve aussi ses variantes (`collège` trouve « collèges », `social` trouve
+« sociaux », mais `metro` ne trouve pas « Métropole »). Des mots reliés par un tiret forment une
+expression (`Part-Dieu`), une lettre isolée se colle au mot précédent (`métro E`). Syntaxe :
+`"expression exacte"`, `-mot` pour l'exclure, `mot1 OR mot2`. Les résultats sont alors classés
+par pertinence (d'abord la requête entière dans le titre, puis tous ses mots dans le titre, puis
+la requête entière dans le texte), avec un `extrait` où les mots trouvés sont entre « ».
 
 ## Points d'accès
 

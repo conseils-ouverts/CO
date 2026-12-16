@@ -102,6 +102,26 @@ details summary { cursor: pointer; color: var(--accent); margin: .4rem 0; }
 .r-source { font-size: .8rem; color: var(--doux); }
 .r-titre { display: block; font-size: 1.08rem; line-height: 1.35; margin: .1rem 0 .15rem; }
 .r-extrait { font-size: .9rem; color: var(--doux); overflow-wrap: anywhere; }
+.outils { display: flex; gap: .5rem; flex-wrap: wrap; align-items: center; margin: 0 0 .6rem; font-size: .9rem; }
+.outils select, .outils input { padding: .3rem .5rem; border: 1px solid var(--trait); border-radius: 6px; background: var(--carte); }
+.choix-periode { display: inline-flex; gap: .4rem; align-items: center; flex-wrap: wrap; }
+.choix-periode label { display: inline-flex; gap: .3rem; align-items: center; color: var(--doux); }
+.outils input[type="date"] { color-scheme: light dark; }
+.choix-elu { position: relative; display: inline-flex; align-items: center; }
+.choix-elu input { width: 13rem; }
+.propositions { position: absolute; top: calc(100% + 4px); left: 0; z-index: 20; width: max-content; min-width: 100%;
+  max-width: min(24rem, 90vw); max-height: 20rem; overflow-y: auto; margin: 0; padding: .3rem; list-style: none;
+  background: var(--carte); border: 1px solid var(--trait); border-radius: 8px; box-shadow: 0 8px 24px rgba(0, 0, 0, .14); }
+.propositions li { display: flex; flex-direction: column; gap: .05rem; padding: .4rem .65rem; border-radius: 6px;
+  cursor: pointer; line-height: 1.25; }
+.propositions li.actif { background: var(--accent-fond); }
+.propositions .nom { color: var(--texte); font-weight: 500; }
+.propositions .groupe { font-size: .78rem; color: var(--doux); }
+.effacer { border: 0; background: none; cursor: pointer; color: var(--doux); font-size: 1.1rem; padding: 0 .4rem; }
+button.lien { border: 0; background: none; padding: 0; margin-top: .2rem; color: var(--accent); cursor: pointer; }
+button.lien:hover { text-decoration: underline; }
+.r-autres { margin: .4rem 0 0 .2rem; padding-left: .8rem; border-left: 2px solid var(--trait); }
+.r-autre { margin: .5rem 0; font-size: .92rem; }
 @media (max-width: 520px) { .champ button { padding: .6rem .8rem; } }
 
 .filtres { display: flex; gap: .5rem; flex-wrap: wrap; margin: .6rem 0 1rem; }

@@ -1,5 +1,5 @@
 // Front d'exploration des séances (Vue 3 sans étape de compilation).
-// Routes : #/?q=…&type=…  #/seances  #/seance/<id>?t=<ms>&v=<video>  #/deliberation/<numero>
+// Routes : #/?q=…&type=…&depuis=…&jusqua=…&elu=…&tri=date  #/seances  #/seance/<id>?t=<ms>&v=<video>  #/deliberation/<numero>
 //          #/deliberations?q=… (ancien #/recherche)  #/elu/<id>
 import { createApp, reactive, computed, watch, ref, nextTick, onMounted, onBeforeUnmount } from
   "./vendor/vue-3.5.44.esm-browser.prod.js";   // servi par le site (aucun script tiers) ; même adresse que dans index.html
@@ -71,35 +71,158 @@ const BarreVote = {
 const EXEMPLES = ["zone à faibles émissions", "logement social", "tramway", "collèges", "budget primitif"];
 const ONGLETS = { tout: "Tout", deliberations: "Délibérations", debats: "Débats", transcriptions: "Transcriptions" };
 const PAR_PAGE = 20;
+const FILTRES = ["depuis", "jusqua", "elu", "tri"];   // gardés dans l'adresse, comme q et type
+
+// Période : préréglages (toutes les dates, mandats, années), une date précise ou une période libre,
+// avec les champs de date du navigateur. Émet { depuis, jusqua } (AAAA-MM-JJ, "" pour sans borne).
+const ChoixPeriode = {
+  props: { prereglages: Array, depuis: String, jusqua: String, min: String, max: String },
+  emits: ["choix"],
+  setup(props, { emit }) {
+    const prereglage = () => props.prereglages.findIndex(p => p.depuis === props.depuis && p.jusqua === props.jusqua);
+    const deduit = () => prereglage() >= 0 ? String(prereglage()) : props.depuis && props.depuis === props.jusqua ? "date" : "periode";
+    const mode = ref(deduit());
+    watch(() => [props.depuis, props.jusqua, props.prereglages], () => { mode.value = deduit(); });
+    const changerMode = v => {
+      mode.value = v;
+      if (/^\d+$/.test(v)) emit("choix", { depuis: props.prereglages[v].depuis, jusqua: props.prereglages[v].jusqua });
+      else if (v === "date" && props.depuis) emit("choix", { depuis: props.depuis, jusqua: props.depuis });
+    };
+    const dater = (borne, v) => {
+      if (mode.value === "date") return emit("choix", { depuis: v, jusqua: v });
+      let [d, j] = borne === "depuis" ? [v, props.jusqua] : [props.depuis, v];
+      if (d && j && d > j) [d, j] = [j, d];
+      emit("choix", { depuis: d, jusqua: j });
+    };
+    return { mode, changerMode, dater };
+  },
+  template: `<span class="choix-periode">
+    <select :value="mode" @change="changerMode($event.target.value)" aria-label="Période">
+      <option v-for="(p, i) in prereglages" :value="String(i)">{{ p.libelle }}</option>
+      <option value="date">Une date précise…</option>
+      <option value="periode">Une période…</option>
+    </select>
+    <input v-if="mode === 'date'" type="date" :value="depuis" :min="min" :max="max" aria-label="Date de la séance"
+      @change="dater('depuis', $event.target.value)">
+    <template v-if="mode === 'periode'">
+      <label>du <input type="date" :value="depuis" :min="min" :max="max" @change="dater('depuis', $event.target.value)"></label>
+      <label>au <input type="date" :value="jusqua" :min="min" :max="max" @change="dater('jusqua', $event.target.value)"></label>
+    </template>
+  </span>`,
+};
+
+// Élu : liste déroulante filtrée à la saisie (prénom, nom ou groupe, sans tenir compte des accents),
+// au clavier (↑ ↓ Entrée Échap) ou à la souris. v-model : identifiant de l'élu, "" pour tous.
+const sansAccents = s => (s || "").normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+const ChoixElu = {
+  props: { elus: Array, modelValue: String },
+  emits: ["update:modelValue"],
+  setup(props, { emit }) {
+    const texte = ref(""), ouvert = ref(false), actif = ref(0);
+    const nom = e => `${e.prenom || ""} ${e.nom}`.trim();
+    const choisi = computed(() => props.elus.find(e => String(e.id) === props.modelValue));
+    watch(choisi, e => { texte.value = e ? nom(e) : ""; }, { immediate: true });
+    // Les noms qui commencent par la saisie d'abord, puis les prénoms, puis le reste (groupe compris).
+    const propositions = computed(() => {
+      const mots = sansAccents(texte.value).split(/\s+/).filter(Boolean);
+      if (choisi.value && texte.value === nom(choisi.value)) return props.elus.filter(e => e === choisi.value);
+      const rang = e => {
+        const n = sansAccents(e.nom), p = sansAccents(e.prenom);
+        return mots.some(m => n.startsWith(m)) ? 0 : mots.some(m => p.startsWith(m)) ? 1 : 2;
+      };
+      return props.elus.filter(e => mots.every(m => sansAccents(`${e.prenom} ${e.nom} ${e.groupe}`).includes(m)))
+        .map(e => [rang(e), e]).sort((a, b) => a[0] - b[0]).map(([, e]) => e).slice(0, 10);
+    });
+    const montre = computed(() => ouvert.value && texte.value.trim() && propositions.value.length > 0);
+    const choisir = e => { emit("update:modelValue", e ? String(e.id) : ""); texte.value = e ? nom(e) : ""; ouvert.value = false; };
+    const bouger = d => {
+      ouvert.value = true;
+      const n = propositions.value.length;
+      if (n) actif.value = (actif.value + d + n) % n;
+    };
+    const valider = () => {
+      if (!texte.value.trim()) choisir(null);
+      else if (montre.value) choisir(propositions.value[actif.value]);
+    };
+    const fermer = () => { ouvert.value = false; texte.value = choisi.value ? nom(choisi.value) : ""; };
+    const saisir = () => { ouvert.value = true; actif.value = 0; };
+    return { texte, actif, propositions, montre, nom, choisir, bouger, valider, fermer, saisir };
+  },
+  template: `<span class="choix-elu">
+    <input v-model="texte" placeholder="Tous les élus" aria-label="Élu" role="combobox" aria-autocomplete="list"
+      aria-controls="choix-elu-liste" :aria-expanded="!!montre" :aria-activedescendant="montre ? 'choix-elu-' + actif : null"
+      autocomplete="off" @input="saisir" @focus="$event.target.select()" @blur="fermer"
+      @keydown.down.prevent="bouger(1)" @keydown.up.prevent="bouger(-1)" @keydown.enter.prevent="valider"
+      @keydown.esc="fermer">
+    <button v-if="modelValue" type="button" class="effacer" title="Tous les élus" aria-label="Retirer le filtre élu"
+      @click="choisir(null)">×</button>
+    <ul v-if="montre" id="choix-elu-liste" class="propositions" role="listbox">
+      <li v-for="(e, i) in propositions" :id="'choix-elu-' + i" role="option" :aria-selected="i === actif"
+        :class="{ actif: i === actif }" @mousedown.prevent="choisir(e)" @mouseenter="actif = i">
+        <span class="nom">{{ nom(e) }}</span><span v-if="e.groupe" class="groupe">{{ e.groupe }}</span></li>
+    </ul>
+  </span>`,
+};
 
 const Accueil = {
+  components: { ChoixPeriode, ChoixElu },
   setup() {
-    const saisie = ref(route.query.q || ""), stats = ref(null), res = ref(null), suite = ref(false);
+    const saisie = ref(route.query.q || ""), stats = ref(null), res = ref(null), suite = ref(false), elus = ref([]);
     const q = computed(() => (route.query.q || "").trim());
     const onglet = computed(() => ONGLETS[route.query.type] ? route.query.type : "tout");
+    const filtres = computed(() => Object.fromEntries(FILTRES.map(k => [k, route.query[k] || ""])));
     api("v1/statistiques").then(r => stats.value = r).catch(() => {});
+    api("elus").then(r => elus.value = r).catch(() => {});
+    // Adresse de la page de résultats : la requête, l'onglet et les filtres en cours, avec des changements.
+    const url = (changes = {}) => {
+      const p = { q: q.value, type: onglet.value === "tout" ? "" : onglet.value, ...filtres.value, ...changes };
+      return "#/?" + new URLSearchParams(Object.entries(p).filter(([, v]) => v)).toString();
+    };
     const lien = (texte, type) => "#/?q=" + encodeURIComponent(texte) + (type && type !== "tout" ? "&type=" + type : "");
-    const chercher = () => { if (saisie.value.trim()) location.hash = lien(saisie.value.trim()); };
+    const chercher = () => { if (saisie.value.trim()) location.hash = url({ q: saisie.value.trim() }); };
+    const filtrer = changes => { location.hash = url(changes); };
+
+    // Période : préréglages (toutes les dates, un mandat, une année) ; date ou période libres dans ChoixPeriode.
+    const periodes = computed(() => {
+      const out = [{ libelle: "Toutes les dates", depuis: "", jusqua: "" }];
+      for (const m of [...(stats.value?.mandats || [])].reverse())
+        out.push({ libelle: `Mandat ${m.periode}`, depuis: m.installation, jusqua: m.fin ? m.fin : "" });
+      const [debut, fin] = (stats.value?.periode || []).map(d => Number(d?.slice(0, 4)));
+      for (let a = fin; debut && a >= debut; a--) out.push({ libelle: String(a), depuis: `${a}-01-01`, jusqua: `${a}-12-31` });
+      return out;
+    });
+    const elu = computed({ get: () => filtres.value.elu, set: v => filtrer({ elu: v }) });
+    const filtre = computed(() => FILTRES.some(k => filtres.value[k] && k !== "tri"));
+
     const charger = async () => {
       saisie.value = q.value;
       if (q.value.length < 2) { res.value = null; return; }
       const t = onglet.value === "tout" ? {} : { type: onglet.value };
-      const r = await api("recherche", { q: q.value, limite: onglet.value === "tout" ? 5 : PAR_PAGE, ...t });
+      const r = await api("recherche", { q: q.value, limite: onglet.value === "tout" ? 5 : PAR_PAGE, ...filtres.value, ...t });
       // Les totaux de chaque onglet restent affichés quand on n'en regarde qu'un.
-      if (onglet.value !== "tout" && res.value?.q === q.value) r.totaux = { ...res.value.totaux, ...r.totaux };
-      else if (onglet.value !== "tout") r.totaux = (await api("recherche", { q: q.value, limite: 1 })).totaux;
+      if (onglet.value !== "tout") r.totaux = (await api("recherche", { q: q.value, limite: 1, ...filtres.value })).totaux;
       res.value = { ...r, q: q.value };
     };
     const plus = async () => {
       suite.value = true;
       const t = onglet.value;
-      const r = await api("recherche", { q: q.value, type: t, limite: PAR_PAGE, decalage: res.value[t].length });
+      const r = await api("recherche", { q: q.value, type: t, limite: PAR_PAGE, decalage: res.value[t].length, ...filtres.value });
       res.value[t].push(...r[t]);
       suite.value = false;
     };
-    watch(() => [route.nom, route.query.q, route.query.type], () => route.nom === "accueil" && charger(), { immediate: true });
-    return { saisie, stats, res, q, onglet, suite, lien, chercher, plus, dateFr, temps, nombre, surligner, lienVideo,
-             EXEMPLES, ONGLETS, STATUTS };
+    // Débats et transcriptions : un résultat par point de l'ordre du jour ; ses autres passages à la demande.
+    const autres = async (x, t) => {
+      if (x.autres) { x.ouvert = !x.ouvert; return; }
+      const passage = t === "debats" ? { section: x.section_id } : { video: x.video_id, de_ms: x.de_ms, a_ms: x.a_ms };
+      const r = await api("recherche", { q: q.value, type: t, limite: 100, ...passage, ...filtres.value });
+      x.autres = r[t].filter(y => y.id !== x.id);
+      x.ouvert = true;
+    };
+    watch(() => [route.nom, route.query.q, route.query.type, ...FILTRES.map(k => route.query[k])],
+          () => route.nom === "accueil" && charger(), { immediate: true });
+    return { saisie, stats, res, q, onglet, suite, lien, url, chercher, filtrer, plus, autres, filtres, filtre,
+             periodes, elus, elu,
+             dateFr, temps, nombre, surligner, lienVideo, EXEMPLES, ONGLETS, STATUTS };
   },
   template: `<section v-if="!q" class="moteur">
     <h1 class="marque">Conseils <span>ouverts</span></h1>
@@ -118,11 +241,22 @@ const Accueil = {
       <button type="submit">Rechercher</button>
     </form>
     <div class="onglets" role="tablist">
-      <a v-for="(nom, t) in ONGLETS" :href="lien(q, t)" :class="{actif: onglet===t}" role="tab">{{ nom }}<span
+      <a v-for="(nom, t) in ONGLETS" :href="url({ type: t === 'tout' ? '' : t })" :class="{actif: onglet===t}" role="tab">{{ nom }}<span
         v-if="t !== 'tout' && res?.totaux" class="doux"> ({{ nombre(res.totaux[t]) }})</span></a>
     </div>
+    <div class="outils">
+      <ChoixPeriode :prereglages="periodes" :depuis="filtres.depuis" :jusqua="filtres.jusqua"
+        :min="stats?.periode?.[0]" :max="stats?.periode?.[1]" @choix="filtrer" />
+      <ChoixElu v-model="elu" :elus="elus" />
+      <select :value="filtres.tri || 'pertinence'" @change="filtrer({ tri: $event.target.value === 'date' ? 'date' : '' })" aria-label="Tri">
+        <option value="pertinence">Les plus pertinents</option><option value="date">Les plus récents</option></select>
+      <a v-if="filtre" :href="url({ depuis: '', jusqua: '', elu: '' })" class="petit">Retirer les filtres</a>
+    </div>
+    <p v-if="filtres.elu" class="petit doux">Filtre élu : seules les prises de parole des procès-verbaux nomment
+      l'orateur ; délibérations et transcriptions des vidéos ne sont pas filtrées par élu.</p>
     <p v-if="!res" class="doux">Recherche…</p>
-    <p v-else-if="!Object.values(res.totaux).some(n => n)" class="doux">Aucun résultat pour « {{ q }} ».
+    <p v-else-if="!Object.values(res.totaux).some(n => n)" class="doux">Aucun résultat pour « {{ q }} »<span v-if="filtre">
+      avec ces filtres (<a :href="url({ depuis: '', jusqua: '', elu: '' })">les retirer</a>)</span>.
       Essayer moins de mots, ou un autre mot du même sujet.</p>
     <template v-else><template v-for="t in (onglet === 'tout' ? ['deliberations', 'debats', 'transcriptions'] : [onglet])">
       <h2 v-if="onglet === 'tout' && res[t]?.length">{{ ONGLETS[t] }}</h2>
@@ -141,15 +275,31 @@ const Accueil = {
         <template v-else>
           <div class="r-source">Transcription de la vidéo · séance du {{ dateFr(x.date) }}<span v-if="x.partie > 1"> · partie {{ x.partie }}</span></div>
           <a class="r-titre" :href="lienVideo(x.seance_id, x.video_id, x.debut_ms)">Passage à {{ temps(x.debut_ms) }}</a>
+          <div v-if="x.deliberation_titre" class="petit doux">Délibération n° {{ x.deliberation_numero }} · {{ x.deliberation_titre }}</div>
         </template>
         <div class="r-extrait" v-html="surligner(x.extrait)"></div>
+        <template v-if="t !== 'deliberations' && x.passages > 1">
+          <button type="button" class="lien petit" @click="autres(x, t)" :aria-expanded="!!x.ouvert">
+            {{ x.ouvert ? 'Masquer' : (x.passages - 1) + (x.passages > 2 ? ' autres passages' : ' autre passage')
+               + (t === 'debats' ? ' dans ce débat' : ' à proximité dans la vidéo') }}</button>
+          <div v-if="x.ouvert" class="r-autres">
+            <div v-for="y in x.autres" class="r-autre">
+              <a v-if="t === 'transcriptions'" :href="lienVideo(y.seance_id, y.video_id, y.debut_ms)">Passage à {{ temps(y.debut_ms) }}</a>
+              <a v-else :href="y.debut_ms != null ? lienVideo(y.seance_id, y.video_id, y.debut_ms) : '#/seance/' + y.seance_id">
+                {{ y.elu || y.orateur || 'Débat' }}<span v-if="y.debut_ms != null"> · {{ temps(y.debut_ms) }}</span></a>
+              <div class="r-extrait" v-html="surligner(y.extrait)"></div>
+            </div>
+          </div>
+        </template>
       </div>
-      <p v-if="onglet === 'tout' && res.totaux[t] > res[t].length"><a :href="lien(q, t)">Voir les {{ nombre(res.totaux[t]) }} résultats
+      <p v-if="onglet === 'tout' && res.totaux[t] > res[t].length"><a :href="url({ type: t })">Voir les {{ nombre(res.totaux[t]) }} résultats
         ({{ ONGLETS[t].toLowerCase() }}) →</a></p>
       <p v-if="onglet !== 'tout' && res.totaux[t] > res[t].length">
         <button class="bouton" :disabled="suite" @click="plus">Plus de résultats</button></p>
     </template></template>
-    <p class="petit doux">Les débats viennent des procès-verbaux officiels ; chacun renvoie au passage de la vidéo.
+    <p class="petit doux">Tous les mots sont cherchés, avec leurs variantes (« collège » trouve « collèges ») ;
+      "entre guillemets" pour une expression exacte, -mot pour l'exclure, OR pour l'un ou l'autre.
+      Les débats viennent des procès-verbaux officiels ; chacun renvoie au passage de la vidéo.
       Pour les séances dont le procès-verbal n'est pas encore publié, on cherche dans la transcription automatique
       de la vidéo, sans nom d'orateur. Pour filtrer les délibérations par thème, type d'acte ou vote :
       <a :href="'#/deliberations?q=' + encodeURIComponent(q)">page Délibérations</a>.</p>

@@ -8,6 +8,7 @@
     python -m traitement etape 4 2025-12-15             une seule étape (numéro ou nom), niveau 3
     python -m traitement etapes                         liste des étapes et de leur niveau
     python -m traitement etat 2025-12-15                niveau atteint, dernière exécution des étapes
+    python -m traitement reindexer                      index de recherche de toutes les séances
 
 Consultation :
     python -m traitement seances --annee 2025           séances listées par Agora
@@ -27,8 +28,9 @@ from . import flux
 from .etapes import etape_06_chapitrage as chapitrage
 from .etapes import etape_07_moments as moments
 from .etapes import etape_08_moments_cles as moments_cles
+from .etapes import etape_09_indexation as indexation
 from .etapes import etape_10_resume as resume
-from .outils import reseau
+from .outils import db, reseau
 from .outils.config import INSTANCES, ROOT, Settings
 from .sources import agora
 
@@ -55,6 +57,7 @@ def main() -> int:
     sub = parser.add_subparsers(dest="commande", required=True)
 
     sub.add_parser("etapes", help="liste les étapes du flux")
+    sub.add_parser("reindexer", help="refait l'index de recherche de toutes les séances (étape 9)")
 
     def seance_args(p: argparse.ArgumentParser) -> None:
         p.add_argument("date", type=parse_day, help="date de la séance (AAAA-MM-JJ)")
@@ -124,6 +127,14 @@ def main() -> int:
         print()
         for e in flux.liste_etapes():
             print(f"{e.numero:>2}  {e.nom:<16} dès le niveau {e.niveau}  {e.titre}")
+        return 0
+
+    if args.commande == "reindexer":
+        conn = db.connect(settings.db_path)
+        try:
+            print(indexation.reindexer_tout(conn))
+        finally:
+            conn.close()
         return 0
 
     if args.commande == "seances":

@@ -212,14 +212,17 @@ conseils-ouverts/
 │   ├── swagger.py          références interactives /docs et /api/v1/docs (Swagger UI servi par le site)
 │   ├── seances.py          routes du front : séances, chapitres, moments, transcription
 │   ├── deliberations.py    routes du front : délibérations, recherche et filtres, votes
-│   ├── elus.py, recherche.py, referentiels.py
+│   ├── recherche.py        moteur de la page d'accueil : trois sources, filtres, débats groupés
+│   ├── moteur.py           lecture de la saisie (variantes, expressions, syntaxe) et paliers de classement
+│   ├── elus.py, referentiels.py
 │   └── base.py             connexion en lecture seule
 ├── front/                  site d'exploration (Vue 3 sans compilation) : index.html, app.js, style.css
 │   ├── vendor/             bibliothèques servies par le site (Vue, marked), version dans le nom
 │   ├── mentions-legales.html
 │   └── documentation/      documentation publique : API.md, MCP.md (affichées par index.html)
 ├── docs/                   ce fichier
-├── tests/                  test de fumée, lancé par la CI avant chaque déploiement
+├── tests/                  tests lancés par la CI avant chaque déploiement : fumée, résumé, recherche
+│                           (requêtes de référence sur la vraie base, ignorées sans elle)
 ├── .github/                CI (workflows/ci.yml) et mises à jour des dépendances (dependabot.yml)
 ├── deploy/                 serveur : services systemd, Apache, SSH, déploiement continu, sauvegardes
 ├── classements/            classement thématique par séance (CSV relus, versionnés)
@@ -322,9 +325,9 @@ pour la consulter depuis un poste, `ssh -L 8042:127.0.0.1:8042 serveur`, puis ht
 | `GET /api/seances` | séances, niveau de publication, nombre de délibérations, de votes, de moments |
 | `GET /api/seances/{id}` | vidéos, chapitres (exacts ou provisoires), moments, délibérations (thématique, statut, division), documents, présences |
 | `GET /api/seances/{id}/transcription` | texte aligné sur la vidéo : verbatim du PV avec les orateurs (niveau 3) ou texte de la vidéo |
-| `GET /api/deliberations?q=&thematique=&type_acte=&commission=&division=&statut=&seance_id=` | recherche plein texte (préfixes, sans accents) et filtres, avec extraits |
+| `GET /api/deliberations?q=&thematique=&type_acte=&commission=&division=&statut=&seance_id=` | recherche plein texte (voir « Moteur de recherche ») et filtres, avec extraits |
 | `GET /api/deliberations/{numero}` | fiche : documents, débat placé dans la vidéo, scrutins (par groupe et par élu), rectifications |
-| `GET /api/recherche?q=` | recherche transversale : délibérations, débats, texte des vidéos |
+| `GET /api/recherche?q=&type=&depuis=&jusqua=&elu=&tri=&section=` | recherche transversale : délibérations, débats (un résultat par point de l'ordre du jour, `section` pour tous ses passages), texte des vidéos (groupé de même d'après les repères de la vidéo, `video`, `de_ms`, `a_ms` pour tous ses passages) ; période, élu (débats seulement), tri `pertinence` ou `date` |
 | `GET /api/elus`, `GET /api/elus/{id}` | élus, présences, prises de parole, votes |
 | `GET /api/referentiels` | thématiques, types d'acte, commissions, groupes (filtres) |
 | `GET /fichiers/seances/…` | vidéos et PDF des séances |
@@ -901,7 +904,17 @@ Quelques précisions :
   tirets près, ou coupé en milieu de mot (« … et de la Société Civ »), n'a qu'une ligne
   (`outils/elus.groupe_id`) ; l'étape 3 rattache au référentiel les noms nouveaux.
 - **Recherche plein texte** (insensible aux accents) : tables FTS5 `recherche_deliberation`
-  (numéro, titre, commission, texte du PDF), `recherche_intervention`, `recherche_sous_titre`.
+  (numéro, titre, commission, texte du PDF sans l'en-tête administratif ni la liste des présents,
+  précédé des communes), `recherche_intervention`, `recherche_sous_titre`. Moteur
+  (`api/moteur.py`) : tous les mots requis, chacun avec ses variantes de même racine (racinisation
+  minimale de Savoy : pluriel, féminin) prises dans le vocabulaire des index (tables `fts5vocab`
+  temporaires, créées sur la connexion en lecture seule : rien à stocker) ; expressions (tiret,
+  guillemets, lettre isolée collée au mot précédent : « métro E »), `-mot`, `OR`. Classement par
+  paliers : requête entière dans le titre, tous les mots dans le titre, requête entière dans le
+  texte, puis BM25 (poids des colonnes : numéro 5, titre 10, commission 2, texte 1), puis la date.
+  Après un changement des règles d'indexation : `python -m traitement reindexer` (≈ 40 s pour
+  37 séances sur un poste). Qualité : `tests/test_recherche.py` (requêtes de référence ; base
+  choisie par `CONSEILS_OUVERTS_BASE_RECHERCHE`).
 - **Contrôle** : la vue `vote_par_groupe` recalcule les décomptes par groupe à partir des votes
   nominatifs, à comparer avec `scrutin_groupe`.
 - **Deux regroupements thématiques** : la commission thématique du PV

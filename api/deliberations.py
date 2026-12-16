@@ -1,20 +1,14 @@
 """Délibérations : recherche avec filtres, détail (documents, débat, votes)."""
 
 import json
-import re
 import sqlite3
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 
+from . import moteur
 from .base import connexion, fichier_url, row, rows
 
 router = APIRouter(prefix="/api/deliberations", tags=["délibérations"])
-
-
-def fts_query(q: str) -> str:
-    """Saisie libre → requête FTS5 : chaque mot est un préfixe (« velo » trouve « vélos »)."""
-    mots = re.findall(r"\w+", q)
-    return " ".join(f'"{m}"*' for m in mots)
 
 
 @router.get("")
@@ -24,11 +18,11 @@ def recherche(q: str | None = None, seance_id: int | None = None, thematique: st
               limite: int = Query(50, le=500), decalage: int = 0,
               conn: sqlite3.Connection = Depends(connexion)) -> dict:
     where, params = ["1 = 1"], []
-    join_fts = ""
-    if q and (fq := fts_query(q)):
+    join_fts, ordre_params = "", []
+    if r := moteur.requete(q, conn):
         join_fts = "JOIN recherche_deliberation f ON f.rowid = d.id"
         where.append("recherche_deliberation MATCH ?")
-        params.append(fq)
+        params.append(r.match)
     for cond, value in (("d.seance_id = ?", seance_id), ("d.commission = ?", commission), ("d.statut = ?", statut),
                         ("dd.libelle = ?", division)):
         if value is not None:
@@ -42,7 +36,10 @@ def recherche(q: str | None = None, seance_id: int | None = None, thematique: st
         where.append("ta.slug = ?")
         params.append(type_acte)
     snippet = ("snippet(recherche_deliberation, 3, '<mark>', '</mark>', ' … ', 18)" if join_fts else "NULL")
-    order = "bm25(recherche_deliberation)" if join_fts else "s.date DESC, d.numero"
+    order = "s.date DESC, d.numero"
+    if join_fts:   # paliers et poids des colonnes : voir moteur.py et recherche.py
+        paliers, ordre_params = moteur.paliers("recherche_deliberation", r, titre="titre")
+        order = ", ".join([*paliers, "bm25(recherche_deliberation, 5, 10, 2, 1)", order])
     base_sql = f"""
         FROM deliberation d {join_fts}
         JOIN seance s ON s.id = d.seance_id
@@ -57,7 +54,7 @@ def recherche(q: str | None = None, seance_id: int | None = None, thematique: st
                s.id AS seance_id, s.date, s.titre AS seance,
                t.slug AS thematique, t.libelle AS thematique_libelle, ta.libelle AS type_acte,
                dd.division, dd.libelle AS division_libelle, {snippet} AS extrait
-        {base_sql} ORDER BY {order} LIMIT ? OFFSET ?""", [*params, limite, decalage]))
+        {base_sql} ORDER BY {order} LIMIT ? OFFSET ?""", [*params, *ordre_params, limite, decalage]))
     return {"total": total, "resultats": resultats}
 
 
