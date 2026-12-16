@@ -27,6 +27,7 @@ point de l'ordre du jour quand le PV est synchronisé avec la vidéo). La presse
 la séance n'est pas close ; au-delà, le cache fait foi.
 """
 
+import glob
 import hashlib
 import json
 import logging
@@ -83,7 +84,8 @@ _bloque = {"presse": False}         # Google a refusé : plus de requête jusqu'
 COMMUNES_SEP = r"\s+-\s+|[,;]"         # deliberation.communes : « Craponne - Lyon 3ème - … »
 NON_PROPRES = {"lyon", "metropole", "etat", "conseil", "president", "presidente", "chambre", "region",
                "departement", "france", "republique", "ville", "ministere", "europe", "lyonnais", "lyonnaise",
-               "auvergne rhone alpes", "auvergne", "rhone", "un", "une", "commission"}
+               "auvergne rhone alpes", "auvergne", "rhone", "un", "une", "commission",
+               "lille", "nantes", "toulouse", "europeenne", "maire", "mairie", "municipal", "municipale"}
 VIDES = set("""le la les l un une des de du d et ou a au aux en dans sur pour par avec sans entre vers sous son sa
 ses leur leurs ce cet cette ces qui que dont n no numero nos metropole metropolitain metropolitaine lyon approbation
 individualisation autorisation programme partielle totale attribution subvention subventions avenant convention
@@ -95,7 +97,10 @@ association associations eme er cadre global globale generale general dispositif
 financement financements deliberation plus presentation provisoire nouvelle nouveau etat complementaire
 complementaires tous toutes ville concernant portant suite auvergne rhone alpes conseil conseils administration
 assemblee assemblees generales comite comites syndical departemental departementale membre membres titulaire
-titulaires suppleant suppleants organisme organismes""".split())
+titulaires suppleant suppleants organisme organismes
+lille lillois lilloise nantes nantais nantaise toulouse toulousain toulousaine europeenne municipal municipale
+municipaux maire mairie adjoint adjointe delegation delegations pouvoir pouvoirs mises disposition personnel
+personnes""".split())
 # Désignations de représentants : la presse parle de l'organisme (musée, festival), pas de la décision.
 SANS_PRESSE = {"designation"}
 
@@ -209,12 +214,18 @@ def _fenetre(jour: date) -> tuple[date, date]:
 
 
 def _rss(session, dossier: Path, numero: str, mots: list[str], jour: date, ville: str = "Lyon",
-         pause: float = PAUSE_S) -> bytes:
+         pause: float = PAUSE_S, hors_ligne: bool = False) -> bytes | None:
     """Résultats Google Actualités, gardés dans presse/<numero>-<empreinte de la requête>.xml : le
     cache est relu tant que la fenêtre après la séance est ouverte, et refait si la requête change."""
     debut, fin = _fenetre(jour)
     q = f"({' OR '.join(mots)}) {ville} after:{debut.isoformat()} before:{(fin + timedelta(days=1)).isoformat()}"
-    cache = dossier / f"{re.sub(r'[^\w.-]', '_', numero)}-{hashlib.sha1(q.encode()).hexdigest()[:8]}.xml"
+    prefixe = re.sub(r'[^\w.-]', '_', numero)
+    cache = dossier / f"{prefixe}-{hashlib.sha1(q.encode()).hexdigest()[:8]}.xml"
+    if hors_ligne:      # --sans-presse : aucune requête, les résultats déjà téléchargés (requête d'alors)
+        if cache.exists():
+            return cache.read_bytes()
+        anciens = sorted(dossier.glob(f"{glob.escape(prefixe)}-*.xml"), key=lambda f: f.stat().st_mtime)
+        return anciens[-1].read_bytes() if anciens else None
     if cache.exists():
         fait_le = date.fromtimestamp(cache.stat().st_mtime)
         if fait_le > fin or fait_le == date.today():
@@ -319,10 +330,11 @@ def executer(ctx: Contexte) -> str:
         sujet = (d["section"] if d["section"] else None) if _is_voeu(d["titre"]) else d["titre"]
         mots, propres = mots_cles(sujet, d["communes"]) if sujet and d["type_acte"] not in SANS_PRESSE else ([], set())
         found = []
-        if mots and not sans_presse:
+        if mots:
             try:
-                rss = _rss(session, ctx.dossier / "presse", d["numero"], mots, ctx.date, ville, pause)
-                found = articles(rss, mots, propres, d["communes"], frequence, len(titres), ville)
+                rss = _rss(session, ctx.dossier / "presse", d["numero"], mots, ctx.date, ville, pause,
+                           hors_ligne=sans_presse)
+                found = articles(rss, mots, propres, d["communes"], frequence, len(titres), ville) if rss else []
             except Exception as e:     # presse indisponible : les deux autres axes restent valables
                 log.warning("Presse indisponible pour %s : %s", d["numero"], e)
         montant = montant_engage(d["texte"])
