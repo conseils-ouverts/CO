@@ -119,6 +119,17 @@ branche `main` du dépôt et ne déploie que les commits validés par la CI). Le
 [`deploy/`](deploy/) supposent l'utilisateur `debian`, le dépôt dans
 `~/Sources/conseils-ouverts` et le domaine conseils-ouverts.org : à adapter.
 
+### Consulter l'audience
+
+La mesure d'audience ([Liwan](docs/TECHNIQUE.md#mesure-daudience), sans cookie) n'est pas
+publique : son tableau de bord se consulte par un tunnel SSH depuis un poste.
+
+```bash
+ssh -L 9042:127.0.0.1:9042 serveur          # laisser la session ouverte
+```
+
+Puis ouvrir http://localhost:9042 et se connecter avec le compte administrateur de Liwan.
+
 ## En cas de problème
 
 | Symptôme | Piste |

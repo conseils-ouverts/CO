@@ -1,0 +1,46 @@
+[Unit]
+Description=Conseils ouverts : mesure d'audience sans cookie (Liwan)
+After=network.target
+
+[Service]
+User=debian
+WorkingDirectory=/home/debian/Sources/conseils-ouverts/donnees/audience
+# Liwan n'efface pas de lui-même les données périmées (25 mois, réglage du tableau de bord) et sa
+# base n'admet qu'un programme à la fois : purge à chaque démarrage, redémarrage chaque semaine.
+ExecStartPre=/usr/local/bin/liwan --config /home/debian/Sources/conseils-ouverts/deploy/liwan.toml prune
+ExecStart=/usr/local/bin/liwan --config /home/debian/Sources/conseils-ouverts/deploy/liwan.toml
+RuntimeMaxSec=7d
+Restart=always
+RestartSec=5
+UMask=0077
+
+# N'écrit que dans donnees/audience ; aucune connexion hors de la machine elle-même.
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=/home/debian/Sources/conseils-ouverts/donnees/audience
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+IPAddressDeny=any
+IPAddressAllow=localhost
+RestrictNamespaces=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+LockPersonality=true
+CapabilityBoundingSet=
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+# Après la veille et le traitement.
+Nice=10
+MemoryMax=512M
+CPUQuota=50%
+
+[Install]
+WantedBy=multi-user.target

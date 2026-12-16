@@ -358,7 +358,8 @@ Accès public sans mot de passe ; indexation par les moteurs de recherche autori
 
 Principe : l'API n'écoute que la machine elle-même (`127.0.0.1:8042`) et tourne en service
 systemd confiné, sans droit d'écriture ; seul Apache est exposé, en HTTPS (Let's Encrypt), en
-lecture seule (GET et HEAD, sauf POST sur `/mcp` pour le protocole MCP), et refuse les requêtes
+lecture seule (GET et HEAD, sauf POST sur `/mcp` pour le protocole MCP et sur `/audience` pour la
+[mesure d'audience](#mesure-daudience)), et refuse les requêtes
 qui ne nomment pas le site (adresse IP nue). Fichiers de [`deploy/`](../deploy/) :
 
 | Fichier | Rôle | Emplacement sur le serveur |
@@ -367,6 +368,7 @@ qui ne nomment pas le site (adresse IP nue). Fichiers de [`deploy/`](../deploy/)
 | `apache-conseils-ouverts.conf` | site Apache : HTTPS, CSP, `/fichiers/` servis par Apache | `/etc/apache2/sites-available/conseils-ouverts.conf` |
 | `apache-durcissement.conf` | version d'Apache masquée, TRACE refusé | `/etc/apache2/conf-available/zz-durcissement.conf` |
 | `sshd-durcissement.conf` | SSH : clés seulement, `debian` seul autorisé | `/etc/ssh/sshd_config.d/00-durcissement.conf` |
+| `conseils-ouverts-audience.service`, `liwan.toml` | [mesure d'audience](#mesure-daudience) | `/etc/systemd/system/` (`liwan.toml` reste dans le dépôt) |
 | `conseils-ouverts-deploiement.{service,timer}`, `deployer.sh` | [déploiement continu](#déploiement-continu) | `/etc/systemd/system/` |
 | `conseils-ouverts-sauvegarde.{service,timer}`, `sauvegarde.sh` | [sauvegardes](#sauvegardes) | `/etc/systemd/system/` |
 
@@ -444,6 +446,47 @@ rsync -av serveur:Sources/conseils-ouverts/donnees/sauvegardes/ donnees/sauvegar
 Restauration : `gunzip -c conseils-ouverts.sqlite.gz > donnees/conseils-ouverts.sqlite` (service
 arrêté), `tar -xzf fichiers.tar.gz -C <dépôt>`. Les PDF se retéléchargent (étape 1) ; les vidéos
 de la veille ont une copie sur un poste.
+
+### Mesure d'audience
+
+[Liwan](https://liwan.dev) (libre, un seul binaire, base intégrée, sans cookie) compte les
+visiteurs, les visites, les pages vues, les provenances, les navigateurs. Il n'écoute que
+`127.0.0.1:9042` ; Apache n'ouvre au public que l'envoi des pages vues (`POST /audience`).
+
+Le tableau de bord se consulte depuis un poste : `ssh -L 9042:127.0.0.1:9042 serveur`, puis
+http://localhost:9042. Deux projets :
+
+- **Pages vues** : visiteurs, pages les plus vues, provenances ; « time on site » y est le temps
+  moyen **par page** ;
+- **Visites (durée)** : « views » est le nombre de visites, « time on site » la durée moyenne d'une
+  visite. Au-delà de 30 minutes, une visite compte pour 30 (limite de Liwan).
+
+Un visiteur qui revient le lendemain compte pour un nouveau visiteur (l'empreinte change chaque
+jour) : le total d'un mois additionne les visiteurs de chaque jour. Les navigateurs qui demandent à ne
+pas être suivis et ceux qui bloquent les scripts ne sont pas comptés.
+
+[`front/audience.js`](../front/audience.js) remplace le script de Liwan, qui ignore les adresses
+en `#/…` ; il n'envoie ni les recherches ni les filtres. Réglages : pas de géolocalisation ni de
+paramètres de campagne, 25 mois de conservation (760 jours), envois acceptés pour le seul domaine
+du site. Liwan n'efface pas lui-même les données périmées : le service les purge à chaque
+démarrage et redémarre chaque semaine. Les statistiques (`donnees/audience/`) ne sont pas dans les
+sauvegardes.
+
+Installation (version et empreinte à vérifier sur la page des versions de Liwan) :
+
+```bash
+curl -LO https://github.com/explodingcamera/liwan/releases/download/liwan-v1.8.2/liwan-x86_64-unknown-linux-musl.tar.gz
+echo "69e630422ef2237e5813e532e372cb85fff6ae1833f152b4bb226764ff4f88f8  liwan-x86_64-unknown-linux-musl.tar.gz" | sha256sum -c
+tar xzf liwan-x86_64-unknown-linux-musl.tar.gz && sudo install -o root -m 755 liwan /usr/local/bin/liwan
+mkdir -m 700 -p donnees/audience
+sudo cp deploy/conseils-ouverts-audience.service /etc/systemd/system/ && sudo systemctl daemon-reload
+sudo systemctl enable --now conseils-ouverts-audience
+sudo journalctl -u conseils-ouverts-audience | grep setup      # adresse de création du compte administrateur
+```
+
+Puis, dans le tableau de bord : créer les entités `site` (projet « Pages vues ») et `visites`
+(projet « Visites (durée) »), et appliquer les réglages ci-dessus (Settings). Mot de passe perdu :
+service arrêté, `liwan --config deploy/liwan.toml update-password admin <nouveau>`.
 
 ### Archives 2020-2026
 

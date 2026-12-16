@@ -1,0 +1,18 @@
+# Réglages de Liwan (mesure d'audience sans cookie), lus par deploy/conseils-ouverts-audience.service.
+# Le tableau de bord n'est pas public : tunnel SSH, puis http://localhost:9042.
+base_url = "http://localhost:9042"
+listen = "127.0.0.1:9042"
+data_dir = "/home/debian/Sources/conseils-ouverts/donnees/audience"
+# Aucune connexion sortante : ni icônes des sites référents (DuckDuckGo), ni contrôle de l'heure.
+disable_favicons = true
+disable_ntp_check = true
+
+[duckdb]
+threads = 1
+memory_limit = "256MB"
+
+[limits]
+report_max_concurrency = 2
+# Petit site : afficher les moyennes dès les premières visites.
+report_min_bounce_rate_sessions = 1
+report_min_avg_time_on_site_samples = 1
