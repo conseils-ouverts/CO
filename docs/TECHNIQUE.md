@@ -92,16 +92,30 @@ le fichier `~/.config/conseils-ouverts/llm.env`) un résumé de 1 à 4 paragraph
 points clés des débats, positions des groupes et de l'exécutif. En deux temps : la vidéo est
 découpée en extraits de 30 min dont le modèle relève au plus 6 faits, puis il rédige à partir
 de ces faits et, dès qu'elles sont publiées, des données officielles sur les dossiers marquants
-(moments clés, votes partagés, dossiers débattus : résultat, montant, vote des groupes). Le
-nombre de paragraphes suit le nombre de délibérations et de moments clés (`nb_paragraphes`).
+(moments clés, votes partagés, dossiers débattus ou amendés, vœux : résultat, montant, auteurs et
+sort des amendements, vote des groupes). Le nombre de paragraphes suit le nombre de délibérations
+et de moments clés, et la durée de la séance (`nb_paragraphes`).
 Le résumé est donc refait aux niveaux 2 et 3, quand ces données s'ajoutent.
 Consignes : faits seulement, aucun adjectif qui qualifie, verbes neutres, positions attribuées à
 l'exécutif ou à un groupe nommé (jamais au nom d'un élu, souvent mal reconnu par la
 transcription), critique et réponse rapportées ensemble, rien d'inventé ; un lexique
-(`INTERDITS`) fait réécrire une fois un résumé qui contient « houleux », « la droite »…
+(`INTERDITS`) fait réécrire un résumé qui contient « houleux », « la droite »…
+
+Attribution des positions (le point faible d'une transcription sans orateurs) :
+- les noms de groupes que Whisper déforme de façon connue sont rétablis avant le relevé (`DEFORMATIONS`,
+  « Ronson » pour « Rhône et Saône » ; à compléter au fil des séances) ;
+- le modèle reçoit les groupes et leurs élus à la date de la séance (table `appartenance`) pour
+  reconnaître l'orateur que la présidence appelle, et note le dossier en discussion pour chaque fait ;
+- un groupe hors de la liste officielle, ou un parti cité à sa place, fait réécrire le résumé ;
+- une relecture par le modèle confronte chaque phrase aux faits et aux données officielles ; une phrase
+  non étayée est réécrite, puis retirée en dernier recours ;
+- avant le PV, une position de vote est toujours une annonce (« a annoncé son abstention »).
+
+L'étape est numérotée 10 bien qu'elle serve dès le niveau 1 : le numéro est l'ordre d'exécution, et
+le résumé lit les moments clés (8) et le score de division calculé à l'indexation (9).
 Le résumé n'est refait que si ses entrées ou les consignes changent (empreinte ;
 `VERSION_REDACTION` pour refaire la rédaction, `VERSION` pour refaire aussi le relevé des faits).
-Mesure : ≈ 10 s par extrait de 30 min au premier passage, puis ≈ 10 à 25 s par rédaction.
+Mesure : ≈ 10 s par extrait de 30 min au premier passage, puis ≈ 10 à 60 s par rédaction (relecture comprise).
 `python -m traitement resume <date>` l'affiche.
 
 ### Transcription de la vidéo
