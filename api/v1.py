@@ -92,6 +92,13 @@ def deliberations(q: str | None = None, date: str | None = Date(), depuis: str |
                            limite, decalage, collectivite=collectivite)
 
 
+@router.get("/deliberations/detail", tags=["délibérations"], summary="Détail d'une délibération, numéro en paramètre")
+def deliberation_par_parametre(numero: str, collectivite: str | None = Collectivite(),
+                               conn: sqlite3.Connection = Depends(connexion)) -> dict:
+    """Pour les numéros qui contiennent une barre oblique (Ville de Lille : « 26/353 »)."""
+    return _ou_404(r.deliberation, conn, numero, collectivite=collectivite)
+
+
 @router.get("/deliberations/{numero:path}", tags=["délibérations"], summary="Détail d'une délibération")
 def deliberation(numero: str, collectivite: str | None = Collectivite(), conn: sqlite3.Connection = Depends(connexion)) -> dict:
     return _ou_404(r.deliberation, conn, numero, collectivite=collectivite)

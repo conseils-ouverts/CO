@@ -58,6 +58,14 @@ def recherche(q: str | None = None, seance_id: int | None = None, thematique: st
     return {"total": total, "resultats": resultats}
 
 
+@router.get("/detail")
+def detail_par_parametre(numero: str, cid: int = Depends(collectivite),
+                        conn: sqlite3.Connection = Depends(connexion)) -> dict:
+    """Même chose que /{numero}, le numéro en paramètre : ceux de Lille contiennent une barre
+    oblique (« 26/353 »), qu'Apache refuse encodée dans le chemin."""
+    return detail(numero, cid, conn)
+
+
 @router.get("/{numero:path}")
 def detail(numero: str, cid: int = Depends(collectivite), conn: sqlite3.Connection = Depends(connexion)) -> dict:
     """Une délibération, par son numéro (propre à chaque collectivité)."""

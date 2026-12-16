@@ -651,7 +651,8 @@ const Deliberation = {
     const d = ref(null), erreur = ref(null);
     watch(() => route.params.id, async n => {
       if (!n || route.nom !== "deliberation") return;
-      try { d.value = await api(`deliberations/${n}`); } catch (e) { erreur.value = e.message; }
+      // Numéro en paramètre : ceux de Lille contiennent une barre oblique (« 26/353 »).
+      try { d.value = await api("deliberations/detail", { numero: n }); } catch (e) { erreur.value = e.message; }
     }, { immediate: true });
     const parGroupe = votes => {
       const g = {};

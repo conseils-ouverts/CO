@@ -38,7 +38,8 @@ encore).
 `metropole-nantes`, `ville-nantes`, `metropole-toulouse`, `ville-toulouse`). Sans lui, la
 Métropole de Lyon : les requêtes écrites avant l'ouverture aux autres collectivités ne changent
 pas. Dates de séance et numéros de délibération sont propres à chaque collectivité :
-`/deliberations/D_26_0772?collectivite=ville-lyon`. Un élu, un groupe ou un scrutin désigné par
+`/deliberations/D_26_0772?collectivite=ville-lyon` ; pour un numéro qui contient une barre oblique
+(Ville de Lille), le passer en paramètre : `/deliberations/detail?numero=26/353&collectivite=ville-lille`. Un élu, un groupe ou un scrutin désigné par
 son identifiant n'en a pas besoin.
 
 Ce qui est publié varie d'une collectivité à l'autre : la Métropole de Lyon a les débats du PV et
