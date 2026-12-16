@@ -172,9 +172,11 @@ def reperes(conn: sqlite3.Connection, seance_id: int, words: list[Word]) -> int:
     """Repères tirés de la transcription : annonce d'un dossier de la séance, d'une prise de
     parole, d'un résultat de vote. Renvoie leur nombre."""
     conn.execute("DELETE FROM repere WHERE seance_id = ?", (seance_id,))
-    # Numéros de la séance, reconnus sans l'année et sans les zéros de tête (« 216 », « 0216 »).
-    numeros = {int(n[5:]): (n, i) for n, i in conn.execute(
-        "SELECT numero, id FROM deliberation WHERE seance_id = ?", (seance_id,))}
+    # Numéros de la séance, reconnus sans l'année et sans les zéros de tête (« 216 », « 0216 ») :
+    # les derniers chiffres du numéro, quelle que soit sa forme (2026-0216, D_26_0216, DEL-26-0216, 26/216).
+    numeros = {int(m.group(1)): (n, i) for n, i in conn.execute(
+        "SELECT numero, id FROM deliberation WHERE seance_id = ?", (seance_id,))
+        if (m := re.search(r"(\d+)\D*$", n))}
     keys = [w.key for w in words]
     rows = []
 
