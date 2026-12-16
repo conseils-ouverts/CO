@@ -40,7 +40,7 @@ from dataclasses import dataclass
 from datetime import datetime
 
 from ..flux import Contexte, EtapeIgnoree
-from ..outils import llm
+from ..outils import collectivites, llm
 
 TITRE = "Résumé de la séance"
 NIVEAU = 1
@@ -122,6 +122,24 @@ REMPLACEMENTS = [(re.compile(r"\bdénon(?:c|ç)(e|ent|é|ée|és|ées|er|ant|ait
 # Noms de groupes que la reconnaissance vocale déforme de façon connue : {nom officiel: motifs}. Appliqué
 # seulement aux séances où ce groupe existe. Un motif ambigu (« Renaissance », parti cité dans les débats)
 # n'est reconnu qu'après « groupe ». À compléter au fil des séances.
+def _c(consignes: str) -> str:
+    """Consignes adaptées à la collectivité en cours (inchangées pour la Métropole de Lyon, dont les
+    résumés gardent ainsi leur empreinte)."""
+    c = collectivites.par_id(collectivites.courante())
+    if c.historique:
+        return consignes
+    assemblee = f"du {c.assemblee} de {c.nom}"
+    consignes = consignes.replace("du Conseil de la Métropole de Lyon", assemblee)
+    consignes = consignes.replace("de la Métropole de Lyon", f"de {c.nom}")
+    if c.nature == "ville":
+        for a, b in (("le président, un vice-président", "le maire, un adjoint"),
+                     ("le président ou un vice-président", "le maire ou un adjoint"),
+                     ("l'exécutif (le président, un vice-président)", "l'exécutif (le maire, un adjoint)"),
+                     ("(le président ne fait qu'annoncer le résultat)", "(le maire ne fait qu'annoncer le résultat)")):
+            consignes = consignes.replace(a, b)
+    return consignes
+
+
 DEFORMATIONS = {
     "Rhône et Saône": [re.compile(r"\bRonsone?\b", re.I),
                        re.compile(r"(?<=\bgroupe )(?:Roussone|Ranson|Rohnsown|Rosson|Rondtsone|Renaissance|Hauts-de-Saône|"
@@ -152,7 +170,7 @@ class Extrait:
 
     @property
     def empreinte(self) -> str:
-        return _empreinte(VERSION, CONSIGNES_EXTRAIT, self.reperes, self.texte)
+        return _empreinte(VERSION, _c(CONSIGNES_EXTRAIT), self.reperes, self.texte)
 
 
 @dataclass
@@ -226,7 +244,7 @@ def faits_extrait(ex: Extrait, cache_dir) -> list[Fait]:
         points = json.loads(cache.read_text())
     else:
         noms = f"{ex.reperes}\n\n" if ex.reperes else ""
-        rep = llm.appeler([{"role": "system", "content": CONSIGNES_EXTRAIT},
+        rep = llm.appeler([{"role": "system", "content": _c(CONSIGNES_EXTRAIT)},
                            {"role": "user", "content": f"{noms}Extrait (partie {ex.partie}, de {hms(ex.debut_ms)} à "
                                                        f"{hms(ex.fin_ms)}) :\n{ex.texte}"}])
         points = rep.get("points") if isinstance(rep, dict) else None
@@ -357,6 +375,7 @@ def groupes(conn, seance_id: int) -> list[str]:
         noms = [n for (n,) in conn.execute("""
             SELECT gp.nom FROM groupe_politique gp JOIN mandat m ON m.id = gp.mandat_id
             JOIN seance s ON s.id = ? AND s.date >= m.installation AND (m.fin IS NULL OR s.date < m.fin)
+                          AND m.collectivite_id = s.collectivite_id
             ORDER BY gp.nom""", (seance_id,))]
     return [n for n in noms if n and not _norm(n).replace("-", " ").startswith("non inscrit")]
 
@@ -371,7 +390,7 @@ def reperes_orateurs(conn, seance_id: int, noms_groupes: list[str]) -> str:
             SELECT gp.nom, e.nom FROM appartenance a
             JOIN groupe_politique gp ON gp.id = a.groupe_politique_id JOIN mandat m ON m.id = gp.mandat_id
             JOIN elu e ON e.id = a.elu_id JOIN seance s ON s.id = ?
-            WHERE s.date >= m.installation AND (m.fin IS NULL OR s.date < m.fin)
+            WHERE s.date >= m.installation AND (m.fin IS NULL OR s.date < m.fin) AND m.collectivite_id = s.collectivite_id
               AND (a.de IS NULL OR a.de <= s.date) AND (a.a IS NULL OR a.a >= s.date)
             ORDER BY gp.nom, e.nom""", (seance_id,)):
         membres.setdefault(groupe, []).append(nom)
@@ -456,7 +475,7 @@ def relire(entree: str, paragraphes: list[str]) -> list[tuple[str, str]]:
     """Phrases dont le modèle ne retrouve pas une attribution dans les faits ou les données officielles :
     [(phrase, problème)]."""
     phrases = [ph for p in paragraphes for ph in DEBUT_PHRASE.split(p)]
-    rep = llm.appeler([{"role": "system", "content": CONSIGNES_RELECTURE},
+    rep = llm.appeler([{"role": "system", "content": _c(CONSIGNES_RELECTURE)},
                        {"role": "user", "content": f"{entree}\n\nRésumé à vérifier :\n"
                         + "\n".join(f"{k}. {ph}" for k, ph in enumerate(phrases, 1))}])
     out = []
@@ -497,7 +516,7 @@ def rediger(titre: str, duree_ms: int, faits: list[Fait], nb: int, nb_cles: int,
     if not votes_publies:
         entree.append("Les votes par groupe ne sont pas encore publiés : toute position de vote d'un groupe est une "
                       "annonce (« a annoncé son abstention », « a annoncé un vote favorable »).")
-    messages = [{"role": "system", "content": CONSIGNES_RESUME.format(consigne_paragraphes=consigne)},
+    messages = [{"role": "system", "content": _c(CONSIGNES_RESUME.format(consigne_paragraphes=consigne))},
                 {"role": "user", "content": "\n\n".join(entree)}]
     # Meilleure version : d'abord le moins de groupes inconnus et de phrases non étayées, puis de mots qui qualifient.
     meilleur: tuple[tuple[int, int], list[str], list[str]] | None = None
@@ -574,7 +593,7 @@ def executer(ctx: Contexte) -> str:
     if conf is None:
         raise EtapeIgnoree("modèle de langue non configuré (LLM_URL, LLM_CLE : voir traitement/outils/llm.py)")
     nb, nb_cles, marquants = dossiers(conn, seance_id)
-    empreinte = _empreinte(VERSION_REDACTION, CONSIGNES_RESUME, nb, nb_cles, *marquants, *noms_groupes,
+    empreinte = _empreinte(VERSION_REDACTION, _c(CONSIGNES_RESUME), nb, nb_cles, *marquants, *noms_groupes,
                            *(e.empreinte for e in exs))
     deja = conn.execute("SELECT empreinte FROM resume WHERE seance_id = ?", (seance_id,)).fetchone()
     if deja and deja["empreinte"] == empreinte:

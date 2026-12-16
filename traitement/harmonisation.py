@@ -62,7 +62,7 @@ def fusionner(conn: sqlite3.Connection, table: str, garder: int, absorber: int) 
 
 
 def fiches_invalides(conn: sqlite3.Connection, appliquer: bool) -> int:
-    fiches = [r for r in conn.execute("SELECT id, nom, prenom FROM elu").fetchall()
+    fiches = [r for r in conn.execute("SELECT id, nom, prenom FROM elu WHERE collectivite_id = 1").fetchall()
               if INVALIDE.search(r["nom"]) or r["prenom"] in ("le", "la")]
     for r in fiches:
         log.info("Fiche invalide supprimée : %s %s (#%d, %d mentions)", r["prenom"], r["nom"], r["id"],
@@ -78,7 +78,7 @@ def fiches_invalides(conn: sqlite3.Connection, appliquer: bool) -> int:
 def doublons_elus(conn: sqlite3.Connection, appliquer: bool) -> int:
     """Fiches dont le nom est une variante connue d'un autre élu (même prénom, ou initiale)."""
     n = 0
-    elus = {r["id"]: r for r in conn.execute("SELECT * FROM elu").fetchall()}
+    elus = {r["id"]: r for r in conn.execute("SELECT * FROM elu WHERE collectivite_id = 1").fetchall()}
     absorbee_par: dict[int, int] = {}
 
     def actuelle(eid: int) -> int:
@@ -86,7 +86,7 @@ def doublons_elus(conn: sqlite3.Connection, appliquer: bool) -> int:
             eid = absorbee_par[eid]
         return eid
 
-    for v in conn.execute("SELECT * FROM elu_variante").fetchall():
+    for v in conn.execute("SELECT * FROM elu_variante WHERE collectivite_id = 1").fetchall():
         eid = actuelle(v["elu_id"])
         if eid not in elus:
             continue
@@ -115,7 +115,7 @@ def doublons_elus(conn: sqlite3.Connection, appliquer: bool) -> int:
 
 def doublons_groupes(conn: sqlite3.Connection, appliquer: bool) -> int:
     n = 0
-    groupes = conn.execute("SELECT id, nom FROM groupe ORDER BY id").fetchall()
+    groupes = conn.execute("SELECT id, nom FROM groupe WHERE collectivite_id = 1 ORDER BY id").fetchall()
     absorbes: set[int] = set()
     for i, a in enumerate(groupes):
         for b in groupes[i + 1:]:

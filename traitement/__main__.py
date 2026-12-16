@@ -30,7 +30,7 @@ from .etapes import etape_07_moments as moments
 from .etapes import etape_08_moments_cles as moments_cles
 from .etapes import etape_09_indexation as indexation
 from .etapes import etape_10_resume as resume
-from .outils import db, reseau
+from .outils import collectivites, db, reseau
 from .outils.config import INSTANCES, ROOT, Settings
 from .sources import agora
 
@@ -51,6 +51,8 @@ def main() -> int:
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("-d", "--donnees", type=Path, default=ROOT / "donnees",
                         help="dossier de données (défaut : donnees/ à la racine du dépôt)")
+    parser.add_argument("-c", "--collectivite", default=collectivites.DEFAUT,
+                        help="collectivité (slug de traitement/collectivites.toml, défaut : metropole-lyon)")
     parser.add_argument("--cookies", type=Path, help="cookies YouTube au format Netscape")
     parser.add_argument("--tesseract", help="chemin de tesseract, si absent du PATH")
     parser.add_argument("-v", "--verbose", action="store_true")
@@ -73,6 +75,8 @@ def main() -> int:
         g.add_argument("--transcrire", action="store_true",
                        help="4 · transcription : transcrit la vidéo avec Whisper si elle n'a pas de "
                             "sous-titres YouTube (long : ≈ 1 h 20 par séance sur le serveur)")
+        g.add_argument("--sans-presse", action="store_true",
+                       help="8 · moments clés : sans recherche de presse (axes budget et symbolique seuls)")
         g.add_argument("--fichier", type=Path, help="5 · classement : CSV à importer "
                                                      "(défaut : classements/<instance>_<date>.csv)")
         g.add_argument("--source", default="manuel", help="5 · classement : origine enregistrée en base")
@@ -149,9 +153,10 @@ def main() -> int:
     if args.commande in ("niveau", "tout", "etape"):
         options = {"sans_video": args.sans_video, "video_ids": args.video, "force": args.force,
                    "transcrire": args.transcrire, "fichier_classement": args.fichier,
-                   "source_classement": args.source}
+                   "source_classement": args.source, "sans_presse": args.sans_presse}
         niveau = args.niveau if args.commande in ("niveau", "etape") else 3
-    ctx = flux.Contexte(settings, args.instance, args.date, options, niveau=niveau)
+    ctx = flux.Contexte(settings, args.instance, args.date, options, niveau=niveau,
+                        collectivite=collectivites.par_slug(args.collectivite))
     try:
         if args.commande in ("niveau", "tout"):
             etapes = flux.liste_etapes()

@@ -33,6 +33,9 @@ def _fill(conn, delib_id: int, values: dict) -> None:
 
 
 def executer(ctx: Contexte) -> str:
+    if not ctx.collectivite.historique:
+        from . import generique
+        return generique.importer(ctx)
     src = ctx.dossier
     manifest_path = src / "manifeste.json"
     if not manifest_path.exists():
@@ -46,7 +49,8 @@ def executer(ctx: Contexte) -> str:
     bilan = []
 
     with conn:
-        seance_id = db.upsert(conn, "seance", {"instance": ctx.instance, "date": ctx.date.isoformat()}, {
+        seance_id = db.upsert(conn, "seance", {"collectivite_id": ctx.collectivite.id, "instance": ctx.instance,
+                                               "date": ctx.date.isoformat()}, {
             "titre": (page and page.titre) or manifest["titre"], "url_agora": manifest["url"],
         })
         delib_ids = dict(conn.execute("SELECT numero, id FROM deliberation WHERE seance_id = ?", (seance_id,)))
@@ -57,7 +61,8 @@ def executer(ctx: Contexte) -> str:
             for r in rapports:
                 if r.numero not in delib_ids:
                     delib_ids[r.numero] = db.insert(conn, "deliberation", {
-                        "seance_id": seance_id, "numero": r.numero, "titre": r.titre,
+                        "seance_id": seance_id, "collectivite_id": ctx.collectivite.id,
+                        "numero": r.numero, "titre": r.titre,
                         "publication": "ordre_du_jour"})
                 _fill(conn, delib_ids[r.numero], {"rubrique": r.rubrique, "commission": r.commission,
                                                   "delegation": r.delegation, "direction": r.direction})
@@ -68,7 +73,8 @@ def executer(ctx: Contexte) -> str:
             conn.execute("UPDATE seance SET informations = ? WHERE id = ?", (page.informations, seance_id))
             retires = agora.numeros_retires(page.informations)
             for d in page.deliberations:
-                delib_ids[d.numero] = db.upsert(conn, "deliberation", {"numero": d.numero}, {
+                delib_ids[d.numero] = db.upsert(conn, "deliberation", {"collectivite_id": ctx.collectivite.id,
+                                                                       "numero": d.numero}, {
                     "seance_id": seance_id, "titre": d.titre, "publication": "agora",
                     "date_publication": d.date_publication.isoformat() if d.date_publication else None,
                 })

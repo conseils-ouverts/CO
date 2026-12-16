@@ -1,0 +1,133 @@
+# Collectivités suivies par Conseils ouverts.
+#
+# Ajouter une collectivité = ajouter un bloc ici. Ce qui change d'une collectivité à l'autre :
+# - `adaptateur` : comment lire ses sources (traitement/sources/adaptateurs/) :
+#     agora          Webdelib+ de Digitech, version Agora (Métropole de Lyon, flux historique)
+#     webdelib       Webdelib+ de Digitech, version standard (Ville de Lyon)
+#     arcade         portail « Arcade » (Nantes et Nantes Métropole)
+#     actes          portail « Diffusion des actes réglementaires » (Toulouse et Toulouse Métropole)
+#     mel            données ouvertes de la Métropole européenne de Lille + PDF de lillemetropole.fr
+#     lille          pages du site lille.fr (listes de délibérations et PV en PDF)
+#   avec ses réglages dans [collectivite.source] ;
+# - `youtube` : chaîne et motif du titre des vidéos des séances (facultatif) ;
+# - `depuis` : première séance traitée (le stockage du serveur est compté) ;
+# - `enregistrement` : enregistrement des lives par la veille (enregistrement/), Métropole de Lyon seule.
+#
+# L'identifiant (`id`) est fixe : il est enregistré dans la base. La Métropole de Lyon garde le 1,
+# et ses dossiers de données restent à l'ancien emplacement (donnees/seances/<instance>/<date>/) ;
+# les autres sont rangées dans donnees/seances/<slug>/<instance>/<date>/.
+
+[[collectivite]]
+id = 1
+slug = "metropole-lyon"
+nom = "Métropole de Lyon"
+nature = "metropole"                 # metropole ou ville
+ville = "Lyon"
+assemblee = "Conseil de la Métropole"
+president = "Président"              # titre de l'exécutif
+logo = "logos/metropole-lyon.svg"
+couleur = "#e2001a"
+adaptateur = "agora"
+depuis = "2020-01-01"
+enregistrement = true
+youtube = { chaine = "@GrandLyonTV", motif = "conseil" }
+
+[[collectivite]]
+id = 2
+slug = "ville-lyon"
+nom = "Ville de Lyon"
+nature = "ville"
+ville = "Lyon"
+assemblee = "Conseil municipal"
+president = "Maire"
+logo = "logos/ville-lyon.svg"
+couleur = "#d6001c"
+adaptateur = "webdelib"
+depuis = "2026-03-01"
+youtube = { chaine = "@villedelyon", motif = "conseil municipal" }
+source = { base = "https://lyon-webdelib.digitechcloud.fr/webdelibplus_Central/", assemblee = "Conseil Municipal" }
+
+[[collectivite]]
+id = 3
+slug = "metropole-lille"
+nom = "Métropole européenne de Lille"
+nature = "metropole"
+ville = "Lille"
+assemblee = "Conseil métropolitain"
+president = "Président"
+logo = "logos/metropole-lille.svg"
+couleur = "#e30613"
+adaptateur = "mel"
+depuis = "2026-03-01"
+youtube = { chaine = "@metropoledelille", onglet = "streams", motif = "conseil metropolitain" }
+
+[[collectivite]]
+id = 4
+slug = "ville-lille"
+nom = "Ville de Lille"
+nature = "ville"
+ville = "Lille"
+assemblee = "Conseil municipal"
+president = "Maire"
+logo = "logos/ville-lille.svg"
+couleur = "#c8102e"
+adaptateur = "lille"
+depuis = "2026-03-01"
+
+[[collectivite]]
+id = 5
+slug = "metropole-nantes"
+nom = "Nantes Métropole"
+nature = "metropole"
+ville = "Nantes"
+assemblee = "Conseil métropolitain"
+president = "Présidente"
+logo = "logos/metropole-nantes.svg"
+couleur = "#00a19a"
+adaptateur = "arcade"
+depuis = "2026-03-01"
+source = { base = "https://leaa-citoyens.nantesmetropole.fr/", vue = "sessionsListingNMCM", assemblee = "Conseil Metropolitain;Conseil Métropolitain" }
+
+[[collectivite]]
+id = 6
+slug = "ville-nantes"
+nom = "Ville de Nantes"
+nature = "ville"
+ville = "Nantes"
+assemblee = "Conseil municipal"
+president = "Maire"
+logo = "logos/ville-nantes.svg"
+couleur = "#ffd400"
+adaptateur = "arcade"
+depuis = "2026-03-01"
+source = { base = "https://leaa-citoyens.nantesmetropole.fr/", vue = "sessionsListingVDNCM", assemblee = "Conseil Municipal" }
+
+[[collectivite]]
+id = 7
+slug = "metropole-toulouse"
+nom = "Toulouse Métropole"
+nature = "metropole"
+ville = "Toulouse"
+assemblee = "Conseil de la Métropole"
+president = "Président"
+logo = "logos/metropole-toulouse.svg"
+couleur = "#a6093d"
+adaptateur = "actes"
+depuis = "2026-03-01"
+youtube = { chaine = "@Toulousefr", motif = "conseil de toulouse metropole" }
+source = { base = "https://deliberations.toulouse.fr/", site = 2 }
+
+[[collectivite]]
+id = 8
+slug = "ville-toulouse"
+nom = "Ville de Toulouse"
+nature = "ville"
+ville = "Toulouse"
+assemblee = "Conseil municipal"
+president = "Maire"
+logo = "logos/ville-toulouse.svg"
+couleur = "#f30898"
+adaptateur = "actes"
+depuis = "2026-03-01"
+youtube = { chaine = "@Toulousefr", motif = "conseil municipal" }
+source = { base = "https://deliberations.toulouse.fr/", site = 1 }

@@ -3,9 +3,24 @@
 
 PRAGMA foreign_keys = ON;
 
--- Une séance d'une instance (Conseil ou Commission permanente).
+-- Collectivités suivies (recopiées de traitement/collectivites.toml, par identifiant).
+CREATE TABLE IF NOT EXISTS collectivite (
+    id         INTEGER PRIMARY KEY,
+    slug       TEXT NOT NULL UNIQUE,          -- « metropole-lyon », « ville-nantes »…
+    nom        TEXT NOT NULL,                 -- « Métropole de Lyon »
+    nature     TEXT NOT NULL CHECK (nature IN ('metropole', 'ville')),
+    ville      TEXT NOT NULL,
+    assemblee  TEXT NOT NULL,                 -- « Conseil municipal »
+    president  TEXT NOT NULL,                 -- « Maire », « Président »
+    logo       TEXT,                          -- chemin dans front/
+    couleur    TEXT,
+    depuis     TEXT                           -- première séance traitée (AAAA-MM-JJ)
+);
+
+-- Une séance d'une instance (Conseil ou Commission permanente) d'une collectivité.
 CREATE TABLE IF NOT EXISTS seance (
     id            INTEGER PRIMARY KEY,
+    collectivite_id INTEGER NOT NULL DEFAULT 1 REFERENCES collectivite(id),
     instance      TEXT NOT NULL CHECK (instance IN ('conseil', 'commission_permanente')),
     date          TEXT NOT NULL,              -- AAAA-MM-JJ
     titre         TEXT NOT NULL,              -- « Conseil du 15 décembre 2025 »
@@ -13,31 +28,35 @@ CREATE TABLE IF NOT EXISTS seance (
     informations  TEXT,                       -- bandeau de la page Agora (publication, retraits…)
     debut         TEXT,                       -- ouverture de la séance selon le PV (AAAA-MM-JJTHH:MM)
     fin           TEXT,                       -- levée de la séance selon le PV
-    UNIQUE (instance, date)
+    UNIQUE (collectivite_id, instance, date)
 );
 
 -- Élus, identifiés par leur nom et prénom (orthographe du PV).
 CREATE TABLE IF NOT EXISTS elu (
     id        INTEGER PRIMARY KEY,
+    collectivite_id INTEGER NOT NULL DEFAULT 1 REFERENCES collectivite(id),
     civilite  TEXT,                           -- « M. » ou « Mme »
     nom       TEXT NOT NULL,
     prenom    TEXT NOT NULL DEFAULT '',        -- vide tant que seul le PV le donne
     initiale  TEXT,                           -- initiale du prénom (liste d'appel)
-    UNIQUE (nom, prenom)
+    UNIQUE (collectivite_id, nom, prenom)
 );
 
 -- Autres noms d'un élu (nom d'usage qui change, autre orthographe : « Brunel Vieira » devenue
 -- « Brunel »), d'après le référentiel des groupes ; reconnus par outils/elus.elu_id.
 CREATE TABLE IF NOT EXISTS elu_variante (
     elu_id  INTEGER NOT NULL REFERENCES elu(id) ON DELETE CASCADE,
+    collectivite_id INTEGER NOT NULL DEFAULT 1 REFERENCES collectivite(id),
     nom     TEXT NOT NULL,
     prenom  TEXT NOT NULL DEFAULT '',
-    PRIMARY KEY (nom, prenom)
+    PRIMARY KEY (collectivite_id, nom, prenom)
 );
 
 CREATE TABLE IF NOT EXISTS groupe (
     id   INTEGER PRIMARY KEY,
-    nom  TEXT NOT NULL UNIQUE
+    collectivite_id INTEGER NOT NULL DEFAULT 1 REFERENCES collectivite(id),
+    nom  TEXT NOT NULL,
+    UNIQUE (collectivite_id, nom)
 );
 
 -- Présence des élus à une séance (liste d'appel du PV) et groupe à cette date.
@@ -65,7 +84,8 @@ CREATE TABLE IF NOT EXISTS section (
 CREATE TABLE IF NOT EXISTS deliberation (
     id                 INTEGER PRIMARY KEY,
     seance_id          INTEGER NOT NULL REFERENCES seance(id) ON DELETE CASCADE,
-    numero             TEXT NOT NULL UNIQUE,  -- « 2025-3257 »
+    collectivite_id    INTEGER NOT NULL DEFAULT 1 REFERENCES collectivite(id),  -- celle de la séance
+    numero             TEXT NOT NULL,         -- « 2025-3257 », unique dans la collectivité
     titre              TEXT NOT NULL,         -- titre de la page Agora (ou de l'ordre du jour)
     publication        TEXT NOT NULL DEFAULT 'agora'
                        CHECK (publication IN ('ordre_du_jour', 'agora')),  -- projet (niveau 1) ou publiée
@@ -80,7 +100,10 @@ CREATE TABLE IF NOT EXISTS deliberation (
     debattue           INTEGER,               -- 1 : temps de parole demandé, 0 : sans débat
     resultat           TEXT,                  -- phrase du PV : « Adopté à l'unanimité. »
     statut             TEXT CHECK (statut IN ('adoptee', 'rejetee', 'retiree')),
-    section_id         INTEGER REFERENCES section(id) ON DELETE SET NULL
+    section_id         INTEGER REFERENCES section(id) ON DELETE SET NULL,
+    url_source         TEXT,                  -- page ou PDF officiel, quand le PDF n'est pas gardé
+    vote_detail        TEXT,                  -- décompte publié par la collectivité (JSON), à défaut de PV
+    UNIQUE (collectivite_id, numero)
 );
 
 -- Fichiers sources téléchargés (PDF d'Agora).
@@ -276,6 +299,7 @@ CREATE TABLE IF NOT EXISTS resume (
 -- Journal du flux de traitement : une ligne par exécution d'étape (voir traitement/flux.py).
 CREATE TABLE IF NOT EXISTS journal (
     id        INTEGER PRIMARY KEY,
+    collectivite_id INTEGER NOT NULL DEFAULT 1,
     instance  TEXT NOT NULL,
     date      TEXT NOT NULL,
     etape     INTEGER NOT NULL,
@@ -337,12 +361,14 @@ CREATE TABLE IF NOT EXISTS deliberation_thematique (
 -- archives « Débats Métropole » : pages officielles, PV, presse ; chaque fait a sa source).
 CREATE TABLE IF NOT EXISTS mandat (
     id            INTEGER PRIMARY KEY,
-    periode       TEXT NOT NULL UNIQUE,       -- « 2020-2026 »
+    collectivite_id INTEGER NOT NULL DEFAULT 1 REFERENCES collectivite(id),
+    periode       TEXT NOT NULL,              -- « 2020-2026 »
     installation  TEXT NOT NULL,              -- AAAA-MM-JJ
     fin           TEXT,                       -- NULL : mandat en cours
     president     TEXT,
     parti_president TEXT,
-    majorite      TEXT                        -- description de la majorité
+    majorite      TEXT,                       -- description de la majorité
+    UNIQUE (collectivite_id, periode)
 );
 
 CREATE TABLE IF NOT EXISTS groupe_politique (
@@ -379,6 +405,8 @@ CREATE TABLE IF NOT EXISTS groupe_correspondance (
 );
 
 CREATE INDEX IF NOT EXISTS idx_deliberation_seance ON deliberation(seance_id);
+CREATE INDEX IF NOT EXISTS idx_seance_collectivite ON seance(collectivite_id, date);
+CREATE INDEX IF NOT EXISTS idx_elu_collectivite ON elu(collectivite_id);
 CREATE INDEX IF NOT EXISTS idx_intervention_section ON intervention(section_id, ordre);
 CREATE INDEX IF NOT EXISTS idx_intervention_elu ON intervention(elu_id);
 CREATE INDEX IF NOT EXISTS idx_vote_elu ON vote(elu_id);

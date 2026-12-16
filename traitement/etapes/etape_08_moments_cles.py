@@ -63,6 +63,23 @@ DEBAT = re.compile(
     r"|passe d.armes|charge contre|d[ée]plor|enterre|d[ée]tricot", re.I)
 MEDIAS_LOCAUX = {"mesinfos", "tribune de lyon", "le progres"}
 SOURCES_EXCLUES = {"metropole de lyon", "grand lyon", "grandlyon com", "ville de lyon"}   # communication institutionnelle
+# Autres villes : presse locale et sites des collectivités (exclus comme ceux de Lyon).
+MEDIAS_PAR_VILLE = {
+    "Lyon": MEDIAS_LOCAUX | {"lyon capitale", "rue89lyon", "lyon mag", "actu lyon"},
+    "Lille": {"la voix du nord", "lavoixdunord fr", "actu lille", "lille actu", "mediacites", "metropolitain",
+              "nord eclair", "france 3 hauts de france", "20 minutes lille"},
+    "Nantes": {"ouest france", "presse ocean", "actu nantes", "nantes actu", "mediacites", "france 3 pays de la loire",
+               "20 minutes nantes", "kostar"},
+    "Toulouse": {"la depeche", "la depeche du midi", "actu toulouse", "toulouse actu", "le journal toulousain",
+                 "mediacites", "france 3 occitanie", "20 minutes toulouse", "voix du midi"},
+}
+EXCLUES_PAR_VILLE = {
+    "Lille": {"metropole europeenne de lille", "mel", "lillemetropole fr", "ville de lille", "lille fr"},
+    "Nantes": {"nantes metropole", "ville de nantes", "nantes fr", "metropole nantes fr"},
+    "Toulouse": {"toulouse metropole", "mairie de toulouse", "toulouse fr", "metropole toulouse fr"},
+}
+PAUSE_AUTRES_S = 3.0                # autres collectivités : au ralenti (choix du 2026-12-16)
+_bloque = {"presse": False}         # Google a refusé : plus de requête jusqu'à la fin du traitement
 COMMUNES_SEP = r"\s+-\s+|[,;]"         # deliberation.communes : « Craponne - Lyon 3ème - … »
 NON_PROPRES = {"lyon", "metropole", "etat", "conseil", "president", "presidente", "chambre", "region",
                "departement", "france", "republique", "ville", "ministere", "europe", "lyonnais", "lyonnaise",
@@ -191,26 +208,34 @@ def _fenetre(jour: date) -> tuple[date, date]:
     return jour - timedelta(days=JOURS_AVANT), jour + timedelta(days=JOURS_APRES)
 
 
-def _rss(session, dossier: Path, numero: str, mots: list[str], jour: date) -> bytes:
+def _rss(session, dossier: Path, numero: str, mots: list[str], jour: date, ville: str = "Lyon",
+         pause: float = PAUSE_S) -> bytes:
     """Résultats Google Actualités, gardés dans presse/<numero>-<empreinte de la requête>.xml : le
     cache est relu tant que la fenêtre après la séance est ouverte, et refait si la requête change."""
     debut, fin = _fenetre(jour)
-    q = f"({' OR '.join(mots)}) Lyon after:{debut.isoformat()} before:{(fin + timedelta(days=1)).isoformat()}"
-    cache = dossier / f"{numero}-{hashlib.sha1(q.encode()).hexdigest()[:8]}.xml"
+    q = f"({' OR '.join(mots)}) {ville} after:{debut.isoformat()} before:{(fin + timedelta(days=1)).isoformat()}"
+    cache = dossier / f"{re.sub(r'[^\w.-]', '_', numero)}-{hashlib.sha1(q.encode()).hexdigest()[:8]}.xml"
     if cache.exists():
         fait_le = date.fromtimestamp(cache.stat().st_mtime)
         if fait_le > fin or fait_le == date.today():
             return cache.read_bytes()
+    if _bloque["presse"]:
+        raise RuntimeError("Google Actualités a refusé une requête précédente : presse suspendue")
     r = session.get(GOOGLE_NEWS, params={"q": q, "hl": "fr", "gl": "FR", "ceid": "FR:fr"}, timeout=reseau.TIMEOUT)
+    if r.status_code in (403, 429, 503) or b"<rss" not in r.content[:500]:
+        _bloque["presse"] = True
+        log.warning("Google Actualités refuse les requêtes (HTTP %s) : presse suspendue pour ce traitement.",
+                    r.status_code)
+        raise RuntimeError(f"Google Actualités : HTTP {r.status_code}")
     r.raise_for_status()
     cache.parent.mkdir(parents=True, exist_ok=True)
     cache.write_bytes(r.content)
-    time.sleep(PAUSE_S)
+    time.sleep(pause)
     return r.content
 
 
 def articles(rss: bytes, mots: list[str], propres: set[str], communes: str | None,
-             frequence: Counter, n_titres: int) -> list[dict]:
+             frequence: Counter, n_titres: int, ville: str = "Lyon") -> list[dict]:
     """Articles pertinents : presse locale, au moins deux mots du sujet dans le titre, dont un nom
     propre du titre s'il y en a, sinon un mot rare parmi les titres de délibérations."""
     racines = {_racine(m) for m in mots}
@@ -222,9 +247,11 @@ def articles(rss: bytes, mots: list[str], propres: set[str], communes: str | Non
         titre = re.sub(rf"\s+-\s+{re.escape(media)}$", "", titre) if media else titre
         t, src = cle(titre).replace(" ", ""), cle(media)
         tokens = {_racine(re.sub(r"^[dlDLjJnNsS][’']", "", w)) for w in re.findall(r"[\wÀ-ÿ’'-]+", titre)}
-        if src in SOURCES_EXCLUES or src.replace(" ", "") in {x.replace(" ", "") for x in SOURCES_EXCLUES}:
+        exclues = SOURCES_EXCLUES | EXCLUES_PAR_VILLE.get(ville, set())
+        if src in exclues or src.replace(" ", "") in {x.replace(" ", "") for x in exclues}:
             continue
-        if not ("lyon" in t or "metropole" in t or "lyon" in src or src in MEDIAS_LOCAUX
+        v = cle(ville).replace(" ", "")
+        if not (v in t or "metropole" in t or v in src or src in MEDIAS_PAR_VILLE.get(ville, MEDIAS_LOCAUX)
                 or any(l.replace(" ", "") in t for l in lieux)):
             continue
         hits = {r for r in racines if any(_meme_mot(r, tok) for tok in tokens)}
@@ -279,7 +306,11 @@ def executer(ctx: Contexte) -> str:
     has_pv = conn.execute("SELECT 1 FROM section WHERE seance_id = ? LIMIT 1", (seance_id,)).fetchone()
     source = "pv" if has_pv else "transcription"
 
-    titres = [r[0] for r in conn.execute("SELECT titre FROM deliberation")]
+    titres = [r[0] for r in conn.execute("SELECT titre FROM deliberation WHERE collectivite_id = ?",
+                                         (ctx.collectivite.id,))]
+    ville = ctx.collectivite.ville
+    pause = PAUSE_S if ctx.collectivite.historique else PAUSE_AUTRES_S
+    sans_presse = ctx.options.get("sans_presse", False)
     frequence = Counter(k for t in titres for k in {_racine(w) for w in re.findall(r"[\wÀ-ÿ’'-]+", t)})
     session = reseau.session()
     impacts = {}
@@ -288,10 +319,10 @@ def executer(ctx: Contexte) -> str:
         sujet = (d["section"] if d["section"] else None) if _is_voeu(d["titre"]) else d["titre"]
         mots, propres = mots_cles(sujet, d["communes"]) if sujet and d["type_acte"] not in SANS_PRESSE else ([], set())
         found = []
-        if mots:
+        if mots and not sans_presse:
             try:
-                rss = _rss(session, ctx.dossier / "presse", d["numero"], mots, ctx.date)
-                found = articles(rss, mots, propres, d["communes"], frequence, len(titres))
+                rss = _rss(session, ctx.dossier / "presse", d["numero"], mots, ctx.date, ville, pause)
+                found = articles(rss, mots, propres, d["communes"], frequence, len(titres), ville)
             except Exception as e:     # presse indisponible : les deux autres axes restent valables
                 log.warning("Presse indisponible pour %s : %s", d["numero"], e)
         montant = montant_engage(d["texte"])

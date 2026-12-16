@@ -77,6 +77,54 @@ def find_videos(day: date, cookies: Path | None = None) -> list[VideoRef]:
     return confirmed
 
 
+_listes: dict[str, list[dict]] = {}
+DUREE_MIN_S = 1800          # les résumés de quelques minutes ne sont pas des séances
+
+
+def _liste(url: str, cookies: Path | None) -> list[dict]:
+    if url not in _listes:
+        try:
+            with yt_dlp.YoutubeDL(_opts(cookies, extract_flat=True, playlistend=300)) as ydl:
+                _listes[url] = list(ydl.extract_info(url, download=False).get("entries") or [])
+        except Exception as e:
+            log.warning("Chaîne YouTube illisible (%s) : %s", url, e)
+            _listes[url] = []
+    return _listes[url]
+
+
+def _mentionne(title: str, day: date) -> bool:
+    """Le titre donne-t-il la date ? « 19/11/2026 », « 9 octobre 2026 », « 09 octobre 2026 »,
+    « jeudi 10 décembre 2026 »."""
+    if f"{day:%d/%m/%Y}" in title:
+        return True
+    key = f" {cle(title)} "
+    jour_mois = cle(date_fr(day).rsplit(" ", 1)[0])           # « 9 octobre »
+    variantes = {jour_mois, f"{day.day:02d} {jour_mois.split(' ', 1)[1]}", jour_mois.replace("1er", "1")}
+    years = re.findall(r"\b(20\d\d)\b", title)
+    return any(f" {v} " in key for v in variantes) and (not years or str(day.year) in years)
+
+
+def find_videos_chaine(day: date, chaine: str, motif: str, onglets: list[str] | None = None,
+                       cookies: Path | None = None) -> list[VideoRef]:
+    """Vidéos d'une séance sur la chaîne d'une collectivité : titre conforme au motif (expression
+    rationnelle, casse et accents ignorés) et mentionnant la date, d'au moins 30 minutes.
+    Si une vidéo intégrale existe à côté des parties d'un direct, l'intégrale est préférée."""
+    motif_re = re.compile(motif, re.I)          # motif sans accents, appliqué au titre normalisé
+    found: dict[str, dict] = {}
+    for onglet in onglets or ["videos", "streams"]:
+        for e in _liste(f"https://www.youtube.com/{chaine}/{onglet}", cookies):
+            title = e.get("title") or ""
+            if motif_re.search(cle(title)) and _mentionne(title, day) and (e.get("duration") or 0) >= DUREE_MIN_S:
+                found.setdefault(e["id"], e)
+    videos = list(found.values())
+    integrales = [v for v in videos if not re.search(r"partie|en direct|\blive\b", cle(v.get("title") or ""))]
+    if integrales:
+        videos = integrales
+    videos.sort(key=lambda v: (re.findall(r"(\d+)(?:e|er|ere|eme)? ?partie|partie ?(\d+)", cle(v["title"])) or [("9", "")],
+                               v.get("title")))
+    return [VideoRef(v["id"], v.get("title") or "") for v in videos]
+
+
 def video_info(video_id: str, cookies: Path | None = None) -> dict:
     with yt_dlp.YoutubeDL(_opts(cookies)) as ydl:
         return ydl.extract_info(f"https://www.youtube.com/watch?v={video_id}", download=False)

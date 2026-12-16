@@ -45,6 +45,9 @@ def executer(ctx: Contexte) -> str:
     pdf = ctx.dossier / "pv.pdf"
     if not pdf.exists():
         raise EtapeIgnoree("PV pas encore publié")
+    if not ctx.collectivite.historique:
+        from . import pv_generique
+        return pv_generique.executer(ctx)
     seance_id = ctx.seance_id()
     # Élus de la liste d'appel des délibérations (niveau 2), si le PV n'en a pas.
     appel = [tuple(r) for r in ctx.conn.execute("""

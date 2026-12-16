@@ -1,0 +1,235 @@
+"""Étapes 1 et 2 pour les collectivités autres que la Métropole de Lyon : sources lues par
+l'adaptateur de la collectivité (traitement/sources/adaptateurs/), puis import commun.
+
+Étape 1 — sources (donnees/seances/<collectivité>/<instance>/<date>/) :
+    manifeste.json        séance, délibérations (ce qu'en dit la source), documents, vidéos
+    ordre_du_jour.pdf, compte_rendu.pdf, pv.pdf   quand la collectivité les publie
+    deliberations/        <numéro>.pdf (sans les annexes, pour ménager le stockage)
+    video/                <id>.info.json et sous-titres (la vidéo elle-même n'est pas téléchargée :
+                          elle est lue sur YouTube ; seule la Métropole de Lyon en garde une copie)
+
+Étape 2 — import : séance, délibérations (titre, commission, rapporteur, résultat, vote publié),
+documents (texte extrait), vidéos. Comme pour la Métropole, rien n'est effacé d'un passage à
+l'autre ; le titre, le résultat et le statut suivent la source.
+
+Le niveau de publication n'a pas cours ici : tout ce que la collectivité a publié est pris.
+"""
+
+import json
+import logging
+import re
+from dataclasses import asdict
+from datetime import date, datetime
+from pathlib import Path
+
+from ..flux import Contexte, EtapeIgnoree
+from ..outils import db, reseau
+from ..outils.elus import elu_id
+from ..outils.pdf import alleger, open_pdf, page_text
+from ..outils.reseau import sha256_of
+from ..outils.textes import espaces
+from ..sources import adaptateurs, youtube
+
+log = logging.getLogger(__name__)
+FICHIERS = {"ordre_du_jour": "ordre_du_jour.pdf", "pv": "pv.pdf", "compte_rendu": "compte_rendu.pdf"}
+YOUTUBE_ID = re.compile(r"(?:v=|youtu\.be/|embed/)([\w-]{11})")
+
+
+def nom_fichier(numero: str) -> str:
+    return re.sub(r"[^\w.-]", "_", numero) + ".pdf"
+
+
+def trouver_seance(ctx: Contexte, s) -> adaptateurs.SeanceSource:
+    c = ctx.collectivite
+    module = adaptateurs.module(c.adaptateur)
+    ref = next((r for r in module.seances(c, s) if r.date == ctx.date), None)
+    if ref is None:
+        raise EtapeIgnoree(f"séance du {ctx.date} absente des sources de {c.nom}")
+    return ref
+
+
+def sources(ctx: Contexte) -> str:
+    c = ctx.collectivite
+    dest = ctx.dossier
+    dest.mkdir(parents=True, exist_ok=True)
+    force = ctx.options.get("force", False)
+    s = reseau.session()
+    manifest_path = dest / "manifeste.json"
+    manifest = json.loads(manifest_path.read_text()) if manifest_path.exists() else {}
+
+    ref = trouver_seance(ctx, s)
+    module = adaptateurs.module(c.adaptateur)
+    delibs = module.deliberations(c, s, ref)        # complète parfois ref.documents
+    documents = {d["fichier"]: d for d in manifest.get("documents", [])}
+
+    def fetch(kind: str, url: str, path: Path, titre: str, numero: str | None = None) -> bool:
+        try:
+            if reseau.download(s, url, path, force) and (gain := alleger(path)):
+                log.info("%s allégé sans perte : %.0f Mo → %.0f Mo", path.name, gain[0] / 2**20, gain[1] / 2**20)
+        except Exception as e:
+            log.warning("Téléchargement impossible (%s) : %s", e, url)
+            return False
+        if path.read_bytes()[:4] != b"%PDF":
+            log.warning("Pas un PDF, ignoré : %s", url)
+            path.unlink()
+            return False
+        documents[path.relative_to(dest).as_posix()] = {
+            "type": kind, "numero": numero, "titre": titre, "url": url,
+            "fichier": path.relative_to(dest).as_posix(),
+            "recupere_le": datetime.fromtimestamp(path.stat().st_mtime).isoformat(timespec="seconds"),
+        }
+        return True
+
+    bilan = []
+    for doc in ref.documents:
+        if doc.type in FICHIERS and fetch(doc.type, doc.url, dest / FICHIERS[doc.type], doc.titre):
+            bilan.append({"ordre_du_jour": "ordre du jour", "pv": "PV", "compte_rendu": "CR"}[doc.type])
+    n_pdf = sum(1 for d in delibs if d.url and fetch("deliberation", d.url, dest / "deliberations" / nom_fichier(d.numero),
+                                                     d.titre, d.numero))
+    bilan.append(f"{len(delibs)} délibérations ({n_pdf} PDF)")
+
+    videos = _videos(ctx, ref, dest / "video", manifest)
+    bilan.append(f"{len(videos)} vidéo(s)")
+    manifest.update({
+        "collectivite": c.slug, "instance": ctx.instance, "date": ctx.date.isoformat(), "titre": ref.titre,
+        "url": ref.url, "seance": ref.manifeste(), "deliberations": [asdict(d) for d in delibs],
+        "documents": list(documents.values()), "videos": videos,
+        "telecharge_le": datetime.now().isoformat(timespec="seconds"),
+    })
+    manifest_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2))
+    return ", ".join(bilan)
+
+
+def _videos(ctx: Contexte, ref, folder: Path, manifest: dict) -> list[dict]:
+    c, cookies = ctx.collectivite, ctx.settings.cookies
+    ids = ctx.options.get("video_ids")
+    if ids:
+        refs = [youtube.VideoRef(v, "") for v in ids]
+    elif manifest.get("videos"):
+        refs = [youtube.VideoRef(v["id"], v.get("titre") or "") for v in manifest["videos"]]
+    elif ref.video_url and (m := YOUTUBE_ID.search(ref.video_url)):
+        refs = [youtube.VideoRef(m.group(1), "")]
+    elif c.youtube:
+        y = c.youtube
+        refs = youtube.find_videos_chaine(ctx.date, y["chaine"], y["motif"],
+                                          [y["onglet"]] if y.get("onglet") else None, cookies)
+    else:
+        refs = []
+    out = []
+    for v in refs:
+        try:
+            youtube.download(v.id, folder, cookies, with_video=False)    # métadonnées et sous-titres
+        except Exception as e:
+            if not (folder / f"{v.id}.info.json").exists():
+                log.warning("Vidéo %s inaccessible (%s) : ignorée.", v.id, e)
+                continue
+        out.append({"id": v.id, "titre": v.title, "source": "youtube"})
+    return out
+
+
+CIVILITES = {"madame": "Mme", "monsieur": "M.", "mme": "Mme", "m.": "M.", "mr": "M."}
+
+
+def decouper_nom(texte: str) -> tuple[str | None, str, str] | None:
+    """« Madame Johanna ROLLAND » → (Mme, Johanna, ROLLAND) ; « Gaëtan COGNARD » → (None, Gaëtan,
+    COGNARD) ; « M. Bertrand MAES » → (M., Bertrand, MAES). Nom = mots en capitales."""
+    mots = espaces(texte).split()
+    civ = CIVILITES.get(mots[0].lower()) if mots else None
+    if civ:
+        mots = mots[1:]
+    if not mots:
+        return None
+    nom = [m for m in mots if m.replace("-", "").replace("'", "").isupper() and len(m) > 1]
+    prenom = [m for m in mots if m not in nom]
+    if not nom:
+        if len(mots) < 2:
+            return None
+        nom, prenom = mots[-1:], mots[:-1]
+    nom_txt = " ".join(nom).title() if all(m.isupper() for m in nom) else " ".join(nom)
+    return civ, " ".join(prenom), nom_txt
+
+
+def importer(ctx: Contexte) -> str:
+    src = ctx.dossier
+    manifest_path = src / "manifeste.json"
+    if not manifest_path.exists():
+        raise EtapeIgnoree("sources absentes (étape 1 « sources » à lancer)")
+    m = json.loads(manifest_path.read_text())
+    conn, settings, c = ctx.conn, ctx.settings, ctx.collectivite
+    jour = ctx.date.isoformat()
+    bilan = []
+    with conn:
+        seance_id = db.upsert(conn, "seance", {"collectivite_id": c.id, "instance": ctx.instance, "date": jour},
+                              {"titre": m["titre"], "url_agora": m.get("url")})
+        delib_ids = {}
+        for d in m["deliberations"]:
+            rid = None
+            if d.get("rapporteur") and (parts := decouper_nom(d["rapporteur"])):
+                civ, prenom, nom = parts
+                rid = elu_id(conn, nom, prenom, civilite=civ, jour=jour)
+            vote = d.get("vote") or None
+            delib_ids[d["numero"]] = db.upsert(conn, "deliberation", {"collectivite_id": c.id, "numero": d["numero"]}, {
+                "seance_id": seance_id, "titre": d["titre"] or d["numero"], "publication": "agora",
+                "date_publication": d.get("date_publication"), "resultat": d.get("resultat"),
+                "statut": d.get("statut"), "url_source": d.get("url"),
+                "vote_detail": json.dumps(vote, ensure_ascii=False) if vote else None,
+            })
+            fill = {"commission": d.get("commission"), "rapporteur": d.get("rapporteur"), "rapporteur_elu_id": rid}
+            fill = {k: v for k, v in fill.items() if v}
+            if fill:
+                conn.execute(f"UPDATE deliberation SET {', '.join(f'{k} = COALESCE({k}, ?)' for k in fill)} "
+                             "WHERE id = ?", (*fill.values(), delib_ids[d["numero"]]))
+        bilan.append(f"{len(delib_ids)} délibérations")
+        n_scrutins = _scrutins(conn, seance_id, m["deliberations"], delib_ids)
+        if n_scrutins:
+            bilan.append(f"{n_scrutins} votes publiés")
+
+        n_docs = 0
+        for d in m["documents"]:
+            path = src / d["fichier"]
+            if not path.exists():
+                continue
+            pdf = open_pdf(path)
+            values = {"seance_id": seance_id, "deliberation_id": delib_ids.get(d["numero"]), "type": d["type"],
+                      "titre": d["titre"], "url_source": d["url"], "recupere_le": d["recupere_le"],
+                      "sha256": sha256_of(path), "taille": path.stat().st_size, "nb_pages": pdf.page_count,
+                      "texte": None if d["type"] == "pv" else page_text(pdf)}
+            db.upsert(conn, "document", {"fichier": settings.relative(path)}, values)
+            n_docs += 1
+        bilan.append(f"{n_docs} documents")
+
+        video_dir = src / "video"
+        for partie, v in enumerate(m.get("videos", []), 1):
+            info_path = video_dir / f"{v['id']}.info.json"
+            info = json.loads(info_path.read_text()) if info_path.exists() else {}
+            start = youtube.broadcast_start(info) if info else None
+            db.upsert(conn, "video", {"youtube_id": v["id"]}, {
+                "seance_id": seance_id, "titre": info.get("title") or v["titre"], "partie": partie,
+                "debut": start.replace(tzinfo=None).isoformat() if start else None,
+                "duree_s": info.get("duration"), "origine": "youtube", "fichier": None,
+            })
+        bilan.append(f"{len(m.get('videos', []))} vidéo(s)")
+    return ", ".join(bilan)
+
+
+def _scrutins(conn, seance_id: int, delibs: list[dict], delib_ids: dict) -> int:
+    """Votes publiés par la collectivité (décompte global, sans détail par élu) : un scrutin par
+    délibération, pour le score de division. Remplacés à chaque import ; le PV, s'il donne plus,
+    les remplace à l'étape 3."""
+    rows = []
+    for d in delibs:
+        v = d.get("vote") or {}
+        if not any(isinstance(v.get(k), int) for k in ("pour", "contre", "abstention")):
+            continue
+        pour, contre, abst = (v.get(k) or 0 for k in ("pour", "contre", "abstention"))
+        rows.append((seance_id, delib_ids[d["numero"]], d.get("ordre") or len(rows) + 1,
+                     f"N° {d['numero']} - {d['titre']}"[:500], d.get("resultat"), "Public",
+                     v.get("votants"), pour + contre, pour, contre, abst))
+    if not rows:
+        return 0
+    conn.execute("DELETE FROM scrutin WHERE seance_id = ? AND mode = 'Public' AND page_pv IS NULL", (seance_id,))
+    for i, r in enumerate(rows, 1):
+        conn.execute("""INSERT OR REPLACE INTO scrutin (seance_id, deliberation_id, ordre, objet, resultat, mode,
+                        votants, voix_exprimees, pour, contre, abstention) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                     (r[0], r[1], i, *r[3:]))
+    return len(rows)

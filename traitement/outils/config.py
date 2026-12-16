@@ -26,8 +26,13 @@ class Settings:
         """Vidéos enregistrées en direct par la veille (enregistrement/), en attente de rangement."""
         return self.data_dir / "enregistrements"
 
-    def seance_dir(self, instance: str, day: date) -> Path:
-        return self.data_dir / "seances" / instance / day.isoformat()
+    def seance_dir(self, instance: str, day: date, collectivite: str = "metropole-lyon") -> Path:
+        """Dossier des sources d'une séance. La Métropole de Lyon garde l'emplacement d'origine
+        (seances/<instance>/<date>), les autres collectivités ont le leur (seances/<slug>/…)."""
+        base = self.data_dir / "seances"
+        if collectivite != "metropole-lyon":
+            base = base / collectivite
+        return base / instance / day.isoformat()
 
     def relative(self, path: Path) -> str:
         """Chemin tel qu'enregistré en base : relatif au dossier de données."""

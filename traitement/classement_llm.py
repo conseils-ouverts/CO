@@ -26,7 +26,8 @@ import time
 import tomllib
 from pathlib import Path
 
-from .outils import llm
+from .etapes.etape_05_classement import nom_fichier
+from .outils import collectivites, llm
 from .outils.config import BASE, ROOT
 
 log = logging.getLogger("traitement.classement_llm")
@@ -45,7 +46,7 @@ EXTRAIT = 600
 # Début de l'exposé des motifs : « … expose ce qui suit : » jusqu'en 2023, « Le Conseil, Vu le rapport du … » ensuite.
 DEBUT_EXPOSE = re.compile(r"expose ce qui suit\s*:|Vu le rapport du [^,\n]{0,40}\d{4}\s*,?", re.I)
 
-CONSIGNES = """Tu classes les délibérations du Conseil de la Métropole de Lyon pour un site citoyen grand public, neutre et apolitique.
+CONSIGNES = """Tu classes les délibérations {assemblee} pour un site citoyen grand public, neutre et apolitique.
 
 Pour chaque délibération reçue, donne :
 - type_acte : la nature juridique de l'acte (un slug de la liste des types) ;
@@ -77,15 +78,28 @@ def _lire(path: Path) -> list[dict]:
         return list(csv.DictReader(f))
 
 
-def systeme(themes: dict[str, str], types: dict[str, str], conn: sqlite3.Connection) -> str:
-    commissions = dict(conn.execute("SELECT numero, commission FROM deliberation"))
+def _assemblee(c) -> str:
+    """« du Conseil de la Métropole de Lyon », « du Conseil municipal de la Ville de Nantes »."""
+    if c.historique:
+        return "du Conseil de la Métropole de Lyon"
+    return f"du {c.assemblee} de {c.nom}" if c.nature == "ville" else f"du {c.assemblee} de {c.nom}"
+
+
+def systeme(themes: dict[str, str], types: dict[str, str], conn: sqlite3.Connection, c=None) -> str:
+    c = c or collectivites.par_slug(collectivites.DEFAUT)
+    # Exemples relus à la main : délibérations de la Métropole de Lyon.
+    commissions = dict(conn.execute("SELECT numero, commission FROM deliberation WHERE collectivite_id = 1"))
     exemples = [{"entree": {"numero": r["numero"], "titre": r["titre"], "commission": commissions.get(r["numero"])},
                  "sortie": {"type_acte": r["type_acte"], "thematique_principale": r["thematique_principale"],
                             "thematiques_secondaires": [s for s in r["thematiques_secondaires"].split(";") if s],
                             "justification": r["justification"]}}
                 for r in _lire(EXEMPLES)[::3] if r["justification"]]
+    consignes = CONSIGNES.replace("{assemblee}", _assemblee(c))
+    if not c.historique:
+        consignes += ("\n\nLes exemples ci-dessous viennent de la Métropole de Lyon ; applique les mêmes règles "
+                      f"à {c.nom} (compétences d'une {'commune' if c.nature == 'ville' else 'métropole'}).")
     return "\n\n".join([
-        CONSIGNES,
+        consignes,
         "Thématiques :\n" + "\n".join(f"- {s} ({d})" for s, d in themes.items()),
         "Types d'acte :\n" + "\n".join(f"- {s} ({d})" for s, d in types.items()),
         "Exemples relus à la main :\n" + "\n".join(json.dumps(e, ensure_ascii=False) for e in exemples),
@@ -97,15 +111,18 @@ def extrait(texte: str | None) -> str | None:
         return None
     m = DEBUT_EXPOSE.search(texte)
     if not m:
-        return None
+        # Autres collectivités : pas de formule d'exposé commune ; le début du texte, en-tête sauté.
+        mots = " ".join(texte.split())
+        return mots[200:200 + EXTRAIT] or None
     return " ".join(texte[m.end():m.end() + EXTRAIT * 2].split())[:EXTRAIT] or None
 
 
-def deliberations(conn: sqlite3.Connection, date: str) -> list[dict]:
+def deliberations(conn: sqlite3.Connection, date: str, collectivite_id: int = 1) -> list[dict]:
     rows = conn.execute("""
         SELECT d.numero, d.titre, d.commission, doc.texte FROM deliberation d JOIN seance s ON s.id = d.seance_id
         LEFT JOIN document doc ON doc.deliberation_id = d.id AND doc.type = 'deliberation'
-        WHERE s.instance = 'conseil' AND s.date = ? GROUP BY d.id ORDER BY d.numero""", (date,)).fetchall()
+        WHERE s.instance = 'conseil' AND s.date = ? AND s.collectivite_id = ?
+        GROUP BY d.id ORDER BY d.numero""", (date, collectivite_id)).fetchall()
     return [{"numero": n, "titre": t, "commission": c, "expose": extrait(x)} for n, t, c, x in rows]
 
 
@@ -144,8 +161,9 @@ def classer_lot(lot: list[dict], sys_msg: str, cle: str, themes: dict, types: di
     return out
 
 
-def classer_seance(conn, date: str, sys_msg: str, cle: str, themes: dict, types: dict) -> list[dict]:
-    delibs = deliberations(conn, date)
+def classer_seance(conn, date: str, sys_msg: str, cle: str, themes: dict, types: dict,
+                   collectivite_id: int = 1) -> list[dict]:
+    delibs = deliberations(conn, date, collectivite_id)
     res = {}
     for i in range(0, len(delibs), TAILLE_LOT):
         res |= classer_lot(delibs[i:i + TAILLE_LOT], sys_msg, cle, themes, types)
@@ -184,21 +202,23 @@ def evaluer(conn, dates: list[str], cle: str) -> None:
         print(f"ensemble    {total:>4} délib.  thème {bons_theme / total:5.0%}  type {bons_type / total:5.0%}")
 
 
-def classer(conn, dates: list[str], cle: str, refaire: bool) -> None:
+def classer(conn, dates: list[str], cle: str, refaire: bool, c=None) -> None:
+    c = c or collectivites.par_slug(collectivites.DEFAUT)
     themes, types = referentiel()
-    sys_msg = systeme(themes, types, conn)
+    sys_msg = systeme(themes, types, conn, c)
     if not dates:
-        dates = [d for (d,) in conn.execute("SELECT date FROM seance WHERE instance = 'conseil' ORDER BY date")]
+        dates = [d for (d,) in conn.execute("SELECT date FROM seance WHERE instance = 'conseil' "
+                                            "AND collectivite_id = ? ORDER BY date", (c.id,))]
     for d in dates:
-        path = SORTIE / f"conseil_{d}.csv"
-        if (CLASSEMENTS / f"conseil_{d}.csv").exists():
+        path = SORTIE / nom_fichier("conseil", d, c.slug)
+        if (CLASSEMENTS / nom_fichier("conseil", d, c.slug)).exists():
             log.info("%s : classement manuel présent, rien à faire", d)
             continue
         if path.exists() and not refaire:
             log.info("%s : déjà classée (%s)", d, path.relative_to(ROOT))
             continue
         t0 = time.monotonic()
-        rows = classer_seance(conn, d, sys_msg, cle, themes, types)
+        rows = classer_seance(conn, d, sys_msg, cle, themes, types, c.id)
         if not rows:
             log.info("%s : aucune délibération classée", d)
             continue
@@ -214,6 +234,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(prog="python -m traitement.classement_llm", description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("-d", "--donnees", type=Path, default=ROOT / "donnees")
+    parser.add_argument("-c", "--collectivite", default=collectivites.DEFAUT, help="slug de la collectivité")
     sub = parser.add_subparsers(dest="commande", required=True)
     sub.add_parser("evaluer").add_argument("dates", nargs="*")
     p = sub.add_parser("classer")
@@ -230,7 +251,7 @@ def main() -> int:
     if args.commande == "evaluer":
         evaluer(conn, args.dates, cle)
     else:
-        classer(conn, args.dates, cle, args.refaire)
+        classer(conn, args.dates, cle, args.refaire, collectivites.par_slug(args.collectivite))
     return 0
 
 

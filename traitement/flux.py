@@ -32,7 +32,8 @@ from pathlib import Path
 from types import ModuleType
 
 from . import etapes
-from .outils import db
+from .outils import collectivites, db
+from .outils.collectivites import Collectivite
 from .outils.config import Settings
 
 log = logging.getLogger(__name__)
@@ -56,12 +57,17 @@ class Contexte:
     date: Date
     options: dict = field(default_factory=dict)
     niveau: int = 3                # niveau de publication demandé
+    collectivite: Collectivite = field(default_factory=lambda: collectivites.par_slug(collectivites.DEFAUT))
     _conn: sqlite3.Connection | None = None
+
+    def __post_init__(self) -> None:
+        # Les élus et groupes créés ou cherchés pendant le traitement sont ceux de cette collectivité.
+        collectivites.definir(self.collectivite.id)
 
     @property
     def dossier(self) -> Path:
-        """Dossier des sources de la séance (donnees/seances/<instance>/<date>/)."""
-        return self.settings.seance_dir(self.instance, self.date)
+        """Dossier des sources de la séance (donnees/seances/[<collectivité>/]<instance>/<date>/)."""
+        return self.settings.seance_dir(self.instance, self.date, self.collectivite.slug)
 
     @property
     def conn(self) -> sqlite3.Connection:
@@ -70,8 +76,8 @@ class Contexte:
         return self._conn
 
     def seance_id(self) -> int:
-        row = self.conn.execute("SELECT id FROM seance WHERE instance = ? AND date = ?",
-                                (self.instance, self.date.isoformat())).fetchone()
+        row = self.conn.execute("SELECT id FROM seance WHERE collectivite_id = ? AND instance = ? AND date = ?",
+                                (self.collectivite.id, self.instance, self.date.isoformat())).fetchone()
         if row is None:
             raise EtapeIgnoree("séance absente de la base (étape 2 « import » à lancer)")
         return row["id"]
@@ -121,9 +127,9 @@ def trouver(reference: str) -> Etape:
 def _journal(ctx: Contexte, etape: Etape, debut: datetime, statut: str, message: str | None) -> None:
     with ctx.conn:
         ctx.conn.execute(
-            "INSERT INTO journal (instance, date, etape, nom, debut, duree_s, statut, message, niveau) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            (ctx.instance, ctx.date.isoformat(), etape.numero, etape.nom,
+            "INSERT INTO journal (collectivite_id, instance, date, etape, nom, debut, duree_s, statut, message, niveau) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (ctx.collectivite.id, ctx.instance, ctx.date.isoformat(), etape.numero, etape.nom,
              debut.isoformat(timespec="seconds"), round((datetime.now() - debut).total_seconds(), 1),
              statut, message, ctx.niveau))
 
@@ -131,7 +137,8 @@ def _journal(ctx: Contexte, etape: Etape, debut: datetime, statut: str, message:
 def executer(ctx: Contexte, selection: list[Etape]) -> bool:
     """Exécute les étapes dans l'ordre ; s'arrête à la première en erreur. Renvoie True si tout
     s'est bien passé."""
-    log.info("Niveau %d · %s", ctx.niveau, NIVEAUX[ctx.niveau])
+    collectivites.definir(ctx.collectivite.id)
+    log.info("%s · niveau %d · %s", ctx.collectivite.nom, ctx.niveau, NIVEAUX[ctx.niveau])
     for etape in selection:
         log.info("── Étape %d · %s", etape.numero, etape.titre)
         debut, t0 = datetime.now(), time.monotonic()
@@ -157,11 +164,13 @@ def etat(ctx: Contexte) -> str:
     """Dernière exécution de chaque étape pour la séance."""
     rows = {r["etape"]: r for r in ctx.conn.execute("""
         SELECT j.* FROM journal j
-        WHERE j.instance = ? AND j.date = ? AND j.id = (
-            SELECT MAX(id) FROM journal WHERE instance = j.instance AND date = j.date AND etape = j.etape)""",
-        (ctx.instance, ctx.date.isoformat()))}
+        WHERE j.collectivite_id = ? AND j.instance = ? AND j.date = ? AND j.id = (
+            SELECT MAX(id) FROM journal WHERE collectivite_id = j.collectivite_id AND instance = j.instance
+                                          AND date = j.date AND etape = j.etape)""",
+        (ctx.collectivite.id, ctx.instance, ctx.date.isoformat()))}
     row = ctx.conn.execute("""SELECT n.niveau FROM seance s JOIN seance_niveau n ON n.seance_id = s.id
-                              WHERE s.instance = ? AND s.date = ?""", (ctx.instance, ctx.date.isoformat())).fetchone()
+                              WHERE s.collectivite_id = ? AND s.instance = ? AND s.date = ?""",
+                           (ctx.collectivite.id, ctx.instance, ctx.date.isoformat())).fetchone()
     lines = [f"Niveau atteint : {row['niveau']} · {NIVEAUX[row['niveau']]}" if row else "Séance pas encore importée", ""]
     width = max(len(e.titre) for e in liste_etapes())
     newest_before = ""      # exécution la plus récente parmi les étapes précédentes

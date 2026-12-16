@@ -16,6 +16,8 @@ def connect(path: Path) -> sqlite3.Connection:
     _migrate(conn)
     conn.executescript(SCHEMA.read_text())
     with conn:
+        from . import collectivites
+        collectivites.charger(conn)
         load_referentiel(conn)
         if conn.execute("SELECT NOT EXISTS (SELECT 1 FROM deliberation_division) "
                         "AND EXISTS (SELECT 1 FROM deliberation)").fetchone()[0]:
@@ -30,8 +32,58 @@ def calculer_divisions(conn: sqlite3.Connection) -> int:
                         "libelle FROM deliberation_division_calcul").rowcount
 
 
+def _definition(sql_schema: str, table: str) -> str:
+    """Instruction CREATE TABLE d'une table, lue dans schema.sql."""
+    debut = sql_schema.index(f"CREATE TABLE IF NOT EXISTS {table} (")
+    fin = sql_schema.index("\n);", debut) + 3
+    return sql_schema[debut:fin]
+
+
+# Tables reconstruites lors du passage à plusieurs collectivités (contraintes d'unicité changées).
+TABLES_COLLECTIVITE = ("seance", "deliberation", "elu", "elu_variante", "groupe", "mandat")
+
+
+def _migrer_collectivites(conn: sqlite3.Connection) -> None:
+    """Passage à plusieurs collectivités (décembre 2026) : tout ce qui existait appartient à la
+    Métropole de Lyon (id 1). Les tables dont l'unicité change sont reconstruites à l'identique,
+    identifiants compris (procédure de reconstruction de SQLite, clés étrangères suspendues)."""
+    colonnes = {c[1] for c in conn.execute("PRAGMA table_info(seance)")}
+    if not colonnes or "collectivite_id" in colonnes:
+        return
+    from . import collectivites
+    schema = SCHEMA.read_text()
+    conn.commit()
+    conn.execute("PRAGMA foreign_keys = OFF")
+    conn.execute("PRAGMA legacy_alter_table = ON")
+    try:
+        conn.execute("BEGIN")
+        if True:
+            conn.execute(_definition(schema, "collectivite"))
+            collectivites.charger(conn)
+            for table in TABLES_COLLECTIVITE:
+                anciennes = [c[1] for c in conn.execute(f"PRAGMA table_info({table})")]
+                conn.execute(_definition(schema, table).replace(
+                    f"CREATE TABLE IF NOT EXISTS {table} (", f"CREATE TABLE {table}_nouvelle ("))
+                cols = ", ".join(anciennes)
+                conn.execute(f"INSERT INTO {table}_nouvelle ({cols}) SELECT {cols} FROM {table}")
+                conn.execute(f"DROP TABLE {table}")
+                conn.execute(f"ALTER TABLE {table}_nouvelle RENAME TO {table}")
+            conn.execute("ALTER TABLE journal ADD COLUMN collectivite_id INTEGER NOT NULL DEFAULT 1")
+            erreurs = conn.execute("PRAGMA foreign_key_check").fetchall()
+            if erreurs:
+                raise RuntimeError(f"migration des collectivités : clés étrangères rompues {erreurs[:5]}")
+        conn.commit()
+    except BaseException:
+        conn.rollback()
+        raise
+    finally:
+        conn.execute("PRAGMA legacy_alter_table = OFF")
+        conn.execute("PRAGMA foreign_keys = ON")
+
+
 def _migrate(conn: sqlite3.Connection) -> None:
     """Tables dont la définition a changé. Les moments se recalculent (étape 7) : on repart de zéro."""
+    _migrer_collectivites(conn)
     row = conn.execute("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'moment'").fetchone()
     if row and "solennel" in row[0]:
         conn.executescript("DROP TABLE moment_elu; DROP TABLE moment;")

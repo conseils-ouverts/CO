@@ -39,13 +39,16 @@ from ..outils import reseau
 from ..outils.pdf import alleger
 from ..sources import agora, youtube
 
-TITRE = "Sources (Agora, vidéo)"
+TITRE = "Sources (documents de la collectivité, vidéo)"
 log = logging.getLogger(__name__)
 
 RECORDING_ID = re.compile(r"\[([\w-]{11})\]\.mp4$")
 
 
 def executer(ctx: Contexte) -> str:
+    if not ctx.collectivite.historique:
+        from . import generique
+        return generique.sources(ctx)
     dest = ctx.dossier
     dest.mkdir(parents=True, exist_ok=True)
     force = ctx.options.get("force", False)

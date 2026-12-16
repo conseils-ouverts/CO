@@ -62,8 +62,14 @@ def ressemblance(a: str, b: str) -> float:
 
 def importer(conn, data: dict) -> dict[str, int]:
     n = {"mandats": 0, "groupes": 0, "appartenances": 0, "elus_crees": 0, "correspondances": 0}
-    conn.executescript("DELETE FROM groupe_correspondance; DELETE FROM appartenance; DELETE FROM elu_variante; "
-                       "DELETE FROM groupe_politique; DELETE FROM mandat;")
+    # Référentiel de la Métropole de Lyon (id 1) : les autres collectivités ne sont pas touchées.
+    conn.executescript("""
+        DELETE FROM groupe_correspondance WHERE groupe_id IN (SELECT id FROM groupe WHERE collectivite_id = 1);
+        DELETE FROM appartenance WHERE groupe_politique_id IN (SELECT gp.id FROM groupe_politique gp
+                                   JOIN mandat m ON m.id = gp.mandat_id WHERE m.collectivite_id = 1);
+        DELETE FROM elu_variante WHERE collectivite_id = 1;
+        DELETE FROM groupe_politique WHERE mandat_id IN (SELECT id FROM mandat WHERE collectivite_id = 1);
+        DELETE FROM mandat WHERE collectivite_id = 1;""")
     avant = conn.execute("SELECT count(*) FROM elu").fetchone()[0]
     noms: dict[int, list[str]] = {}         # groupe du référentiel → noms successifs
     for m in data["mandats"]:
@@ -101,13 +107,14 @@ def correspondances(conn, noms: dict[int, list[str]] | None = None, groupes: lis
     pour les groupes d'une nouvelle séance), son nom et ceux des groupes des PV déjà rattachés.
     `groupes` : groupes des PV à rapprocher (défaut : tous)."""
     if noms is None:
-        noms = {r[0]: [r[1]] for r in conn.execute("SELECT id, nom FROM groupe_politique")}
+        noms = {r[0]: [r[1]] for r in conn.execute("SELECT gp.id, gp.nom FROM groupe_politique gp JOIN mandat m ON m.id = gp.mandat_id WHERE m.collectivite_id = 1")}
         for gp, nom in conn.execute("SELECT c.groupe_politique_id, g.nom FROM groupe_correspondance c "
                                     "JOIN groupe g ON g.id = c.groupe_id"):
             noms[gp].append(nom)
-    mandats = conn.execute("SELECT id, installation, coalesce(fin, '9999') AS fin FROM mandat").fetchall()
+    mandats = conn.execute("SELECT id, installation, coalesce(fin, '9999') AS fin FROM mandat "
+                           "WHERE collectivite_id = 1").fetchall()
     n = 0
-    for g in conn.execute("SELECT id, nom FROM groupe").fetchall():
+    for g in conn.execute("SELECT id, nom FROM groupe WHERE collectivite_id = 1").fetchall():
         if groupes is not None and g["id"] not in groupes:
             continue
         dates = [r[0] for r in conn.execute("""

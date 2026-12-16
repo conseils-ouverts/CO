@@ -31,12 +31,19 @@ CLASSEMENTS = ROOT / "classements"
 MAX_SECONDAIRES = 2
 
 
-def default_file(instance: str, day: date) -> Path:
-    return CLASSEMENTS / f"{instance}_{day.isoformat()}.csv"
+def nom_fichier(instance: str, day: date | str, collectivite: str = "metropole-lyon") -> str:
+    """« conseil_2025-12-15.csv » pour la Métropole de Lyon, « ville-nantes_conseil_2026-06-19.csv »
+    pour les autres collectivités."""
+    prefixe = "" if collectivite == "metropole-lyon" else f"{collectivite}_"
+    return f"{prefixe}{instance}_{day if isinstance(day, str) else day.isoformat()}.csv"
+
+
+def default_file(instance: str, day: date, collectivite: str = "metropole-lyon") -> Path:
+    return CLASSEMENTS / nom_fichier(instance, day, collectivite)
 
 
 def executer(ctx: Contexte) -> str:
-    path = ctx.options.get("fichier_classement") or default_file(ctx.instance, ctx.date)
+    path = ctx.options.get("fichier_classement") or default_file(ctx.instance, ctx.date, ctx.collectivite.slug)
     source = ctx.options.get("source_classement", "manuel")
     # À défaut de classement manuel : celui du modèle de langue (python -m traitement.classement_llm),
     # sinon le classement provisoire par lexique (python -m traitement.classement_auto).
@@ -48,15 +55,15 @@ def executer(ctx: Contexte) -> str:
     if not path.exists():
         raise EtapeIgnoree(f"pas de fichier de classement ({path.relative_to(ROOT)})")
     ctx.seance_id()
-    n = import_csv(ctx.settings, path, source)
+    n = import_csv(ctx.settings, path, source, ctx.collectivite.id)
     return f"{n} délibérations classées ({path.name})"
 
 
-def import_csv(settings: Settings, path: Path, source: str = "manuel") -> int:
+def import_csv(settings: Settings, path: Path, source: str = "manuel", collectivite_id: int = 1) -> int:
     conn = db.connect(settings.db_path)
     themes = dict(conn.execute("SELECT slug, id FROM thematique"))
     types = dict(conn.execute("SELECT slug, id FROM type_acte"))
-    delibs = dict(conn.execute("SELECT numero, id FROM deliberation"))
+    delibs = dict(conn.execute("SELECT numero, id FROM deliberation WHERE collectivite_id = ?", (collectivite_id,)))
 
     rows, errors = [], []
     with path.open(newline="") as f:

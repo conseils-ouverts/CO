@@ -11,6 +11,7 @@ existante plutôt que d'en créer une autre. Deux sources aident à départager 
 
 import sqlite3
 
+from .collectivites import courante
 from .textes import cle
 
 
@@ -20,11 +21,11 @@ def elu_id(conn: sqlite3.Connection, nom: str, prenom: str = "", initiale: str |
     `jour` (AAAA-MM-JJ) : date de la séance."""
     initiale = (initiale or prenom[:1] or None)
     rows = conn.execute("""
-        SELECT id, nom, prenom, initiale, civilite, 0 AS variante FROM elu
+        SELECT id, nom, prenom, initiale, civilite, 0 AS variante FROM elu WHERE collectivite_id = :c
         UNION ALL
         SELECT e.id, v.nom, CASE WHEN v.prenom != '' THEN v.prenom ELSE e.prenom END, e.initiale, e.civilite, 1
-        FROM elu_variante v JOIN elu e ON e.id = v.elu_id
-        ORDER BY variante""").fetchall()
+        FROM elu_variante v JOIN elu e ON e.id = v.elu_id WHERE e.collectivite_id = :c
+        ORDER BY variante""", {"c": courante()}).fetchall()
     same_name = []          # une ligne par fiche : son nom, sinon la variante qui correspond
     for r in rows:
         if cle(r["nom"]) == cle(nom) and all(r["id"] != x["id"] for x in same_name):
@@ -62,8 +63,8 @@ def elu_id(conn: sqlite3.Connection, nom: str, prenom: str = "", initiale: str |
         return meme["id"]
     if not creer:
         return None
-    cur = conn.execute("INSERT INTO elu (civilite, nom, prenom, initiale) VALUES (?, ?, ?, ?)",
-                       (civilite, nom, prenom, initiale))
+    cur = conn.execute("INSERT INTO elu (collectivite_id, civilite, nom, prenom, initiale) VALUES (?, ?, ?, ?, ?)",
+                       (courante(), civilite, nom, prenom, initiale))
     return cur.lastrowid
 
 
@@ -78,12 +79,12 @@ def meme_groupe(a: str, b: str) -> bool:
 
 def groupe_id(conn: sqlite3.Connection, nom: str) -> int:
     """Groupe des PV (table groupe) ainsi nommé, créé s'il le faut ; un nom coupé est complété."""
-    for r in conn.execute("SELECT id, nom FROM groupe").fetchall():
+    for r in conn.execute("SELECT id, nom FROM groupe WHERE collectivite_id = ?", (courante(),)).fetchall():
         if meme_groupe(r["nom"], nom):
             if len(cle(nom)) > len(cle(r["nom"])):
                 conn.execute("UPDATE groupe SET nom = ? WHERE id = ?", (nom, r["id"]))
             return r["id"]
-    return conn.execute("INSERT INTO groupe (nom) VALUES (?)", (nom,)).lastrowid
+    return conn.execute("INSERT INTO groupe (collectivite_id, nom) VALUES (?, ?)", (courante(), nom)).lastrowid
 
 
 def membres(conn: sqlite3.Connection, jour: str) -> set[int]:
@@ -92,16 +93,22 @@ def membres(conn: sqlite3.Connection, jour: str) -> set[int]:
         SELECT a.elu_id FROM appartenance a JOIN groupe_politique gp ON gp.id = a.groupe_politique_id
         JOIN mandat m ON m.id = gp.mandat_id
         WHERE COALESCE(a.de, m.installation) <= :j AND (a.a IS NULL OR a.a > :j)      -- sortie exclue
-          AND m.installation <= :j AND (m.fin IS NULL OR m.fin > :j)""", {"j": jour})}
+          AND m.installation <= :j AND (m.fin IS NULL OR m.fin > :j)
+          AND m.collectivite_id = :c""", {"j": jour, "c": courante()})}
 
 
 # Séances d'installation du conseil, à défaut du référentiel des mandats (table mandat) : un
 # groupe politique n'a de sens qu'au sein d'un mandat.
 DEBUTS_MANDAT = ("2020-07-02", "2026-03-26")
+# Conseils municipaux et métropolitains élus en mars 2020 (installés de mai à juillet, Covid) et
+# en mars 2026 : à défaut de référentiel, le mandat commence au premier tour.
+DEBUTS_MANDAT_AUTRES = ("2020-03-15", "2026-03-15")
 
 
 def _mandat(conn: sqlite3.Connection, day: str) -> tuple[str, str]:
-    debuts = [r[0] for r in conn.execute("SELECT installation FROM mandat")] or DEBUTS_MANDAT
+    c = courante()
+    debuts = ([r[0] for r in conn.execute("SELECT installation FROM mandat WHERE collectivite_id = ?", (c,))]
+              or (DEBUTS_MANDAT if c == 1 else DEBUTS_MANDAT_AUTRES))
     debut = max((d for d in debuts if d <= day), default="0000-00-00")
     fin = min((d for d in debuts if d > day), default="9999-99-99")
     return debut, fin
@@ -119,7 +126,7 @@ def completer_groupes(conn: sqlite3.Connection, day: str) -> int:
     rows = conn.execute("""
         SELECT p.seance_id, p.elu_id, p.groupe_id, julianday(s.date) AS jour
         FROM presence p JOIN seance s ON s.id = p.seance_id
-        WHERE s.date >= ? AND s.date < ?""", (debut, fin)).fetchall()
+        WHERE s.date >= ? AND s.date < ? AND s.collectivite_id = ?""", (debut, fin, courante())).fetchall()
     known: dict[int, list[tuple[float, int]]] = {}
     for r in rows:
         if r["groupe_id"] is not None:
@@ -137,7 +144,8 @@ def completer_groupes(conn: sqlite3.Connection, day: str) -> int:
                    julianday(COALESCE(a.a, m.fin, '9999-12-31')) AS a
             FROM appartenance a JOIN groupe_politique gp ON gp.id = a.groupe_politique_id
             JOIN mandat m ON m.id = gp.mandat_id
-            JOIN groupe_correspondance c ON c.groupe_politique_id = a.groupe_politique_id"""):
+            JOIN groupe_correspondance c ON c.groupe_politique_id = a.groupe_politique_id
+            WHERE m.collectivite_id = ?""", (courante(),)):
         referentiel.setdefault(r["elu_id"], []).append((r["de"], r["a"], r["groupe_id"]))
 
     def du_referentiel(elu: int, jour: float) -> int | None:
@@ -162,5 +170,6 @@ def completer_groupes(conn: sqlite3.Connection, day: str) -> int:
             WHERE s.id = vote.scrutin_id AND p.elu_id = vote.elu_id)
         WHERE groupe_id IS NULL AND scrutin_id IN (
             SELECT s.id FROM scrutin s JOIN seance se ON se.id = s.seance_id
-            WHERE se.date >= :debut AND se.date < :fin)""", {"debut": debut, "fin": fin})
+            WHERE se.date >= :debut AND se.date < :fin AND se.collectivite_id = :c)""",
+        {"debut": debut, "fin": fin, "c": courante()})
     return n
