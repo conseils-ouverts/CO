@@ -210,6 +210,10 @@ def importer(ctx: Contexte) -> str:
                       "texte": None if d["type"] == "pv" else page_text(pdf)}
             db.upsert(conn, "document", {"fichier": settings.relative(path)}, values)
             n_docs += 1
+        # Fichier retiré depuis un passage précédent (page d'attente prise pour un PV…) : document retiré.
+        for doc_id, fichier in conn.execute("SELECT id, fichier FROM document WHERE seance_id = ?", (seance_id,)).fetchall():
+            if fichier and not (settings.data_dir / fichier).exists():
+                conn.execute("DELETE FROM document WHERE id = ?", (doc_id,))
         bilan.append(f"{n_docs} documents")
 
         video_dir = src / "video"
