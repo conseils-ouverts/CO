@@ -112,4 +112,34 @@ def deliberations(c, s, seance: SeanceSource) -> list[DelibSource]:
     out.sort(key=lambda d: d.numero)
     for i, d in enumerate(out, 1):
         d.ordre = i
+    seance.extra["youtube_ids"] = videos(c, s, seance.date)
     return out
+
+
+MOIS = ("janvier", "fevrier", "mars", "avril", "mai", "juin", "juillet", "aout", "septembre", "octobre",
+        "novembre", "decembre")
+YOUTUBE = re.compile(r"(?:youtube(?:-nocookie)?\.com/(?:embed/|watch\?v=|live/)|youtu\.be/)([A-Za-z0-9_-]{11})")
+
+
+def videos(c, s, jour: date) -> list[str]:
+    """Vidéos YouTube de la séance (non répertoriées sur la chaîne) : celles qu'intègre l'article
+    « L'essentiel du conseil … » du site de Nantes (une par jour de séance)."""
+    sujet = c.source.get("essentiel")          # « conseil-municipal », « conseil-metropolitain »
+    if not sujet:
+        return []
+    m, a = MOIS[jour.month - 1], jour.year
+    jours = [str(jour.day)] + (["1er"] if jour.day == 1 else [])
+    suffixes = [f"du-{j}-{m}-{a}" for j in jours] + [f"des-{jour.day}-et-{jour.day + 1}-{m}-{a}"]
+    for suffixe in suffixes:
+        url = f"https://metropole.nantes.fr/actualites/l-essentiel-du-{sujet}-{suffixe}"
+        try:
+            r = s.get(url, timeout=(15, 60))
+        except Exception as e:
+            log.warning("Article de la séance inaccessible (%s) : %s", e, url)
+            continue
+        time.sleep(PAUSE_S)
+        if r.ok:
+            ids = list(dict.fromkeys(YOUTUBE.findall(r.text)))
+            log.info("Article de la séance : %s (%d vidéo(s))", url, len(ids))
+            return ids
+    return []

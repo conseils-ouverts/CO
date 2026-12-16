@@ -119,6 +119,8 @@ def _videos(ctx: Contexte, ref, folder: Path, manifest: dict) -> list[dict]:
         refs = [youtube.VideoRef(v, "") for v in ids]
     elif manifest.get("videos"):
         refs = [youtube.VideoRef(v["id"], v.get("titre") or "") for v in manifest["videos"]]
+    elif ref.extra.get("youtube_ids"):          # vidéos trouvées par l'adaptateur (Nantes)
+        refs = [youtube.VideoRef(v, "") for v in ref.extra["youtube_ids"]]
     elif ref.video_url and (m := YOUTUBE_ID.search(ref.video_url)):
         refs = [youtube.VideoRef(m.group(1), "")]
     elif c.youtube:
