@@ -579,11 +579,13 @@ Comment c'est câblé :
 - **En lot** : `python -m traitement.lot liste` (séances de chaque collectivité depuis sa date
   `depuis`), `python -m traitement.lot traiter [-c SLUG …] [--sans-presse] [--depuis-etape N]
   [--jusqua-etape N]` ; le classement par le modèle de langue se lance entre les étapes 4 et 5 :
-  `python -m traitement.classement_llm -c <slug> classer`.
+  `python -m traitement.classement_llm -c <slug> classer`. `--sans-presse` n'interroge pas Google
+  Actualités : l'étape 8 refiltre les résultats déjà en cache (`presse/*.xml`) au lieu de les effacer.
 - **Lecture générique des PV** (`etapes/pv_generique.py`) : points de l'ordre du jour reconnus au
   numéro de délibération en tête de ligne, sinon au rang et au titre (« 12 - TITRE ») ; orateurs
   « M./Mme … : », « F. NOM : » ou initiale et nom seuls sur la ligne ; réactions de la salle ;
-  en-têtes de page répétés retirés. Pas de scrutins ni de votes nominatifs (sauf la Métropole de
+  en-têtes de page répétés retirés ; couverture, liste des présents et sommaire (points de conduite,
+  numéro vu deux fois) écartés. Une séance sans vidéo affiche le verbatim du PV seul, sans instants. Pas de scrutins ni de votes nominatifs (sauf la Métropole de
   Lyon) ; les votes publiés en données ouvertes (Toulouse) donnent un scrutin par délibération.
 - **API** : paramètre `collectivite` (slug, défaut `metropole-lyon`) sur les routes du site et
   de l'API v1, outils MCP compris ; `/api/collectivites` et `/api/v1/collectivites`.
