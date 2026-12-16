@@ -14,6 +14,7 @@ class Config:
     max_height: int
     live_from_start: bool
     cookies: Path | None
+    extractor_args: str | None
     min_free_gb: float
     tz: ZoneInfo
     poll_idle: int
@@ -58,6 +59,7 @@ def load_config(path: Path) -> Config:
         max_height=int(rec.get("hauteur_max", 720)),
         live_from_start=bool(rec.get("depuis_le_debut", True)),
         cookies=resolve(rec["cookies"]) if rec.get("cookies") else None,
+        extractor_args=rec.get("extractor_args") or None,
         min_free_gb=float(rec.get("espace_disque_min_go", 15)),
         tz=tz,
         poll_idle=int(watch.get("intervalle_normal", 600)),

@@ -17,6 +17,11 @@ depuis_le_debut = true
 # Fichier de cookies au format Netscape, souvent nécessaire depuis un VPS
 # (YouTube y demande de « confirmer que vous n'êtes pas un robot »). Vide = aucun.
 cookies = ""
+# Options d'extraction passées telles quelles à yt-dlp (--extractor-args). Vide = aucune.
+# Ex. imposer une version du lecteur YouTube que yt-dlp sait déchiffrer, quand YouTube
+# en sert une autre (« n challenge solving failed », « No video formats found ») :
+# extractor_args = "youtube:player_js_version=20775@7f755914"
+extractor_args = ""
 # En dessous de ce seuil (Go libres), une alerte est émise au lancement d'un enregistrement.
 espace_disque_min_go = 15
 

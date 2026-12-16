@@ -23,7 +23,12 @@ NOT_LIVE_MARKERS = ("not currently live", "will begin", "premieres in", "is not 
 
 # Erreurs sur la vidéo d'un live en cours d'enregistrement qui signifient qu'il est terminé :
 # la chaîne la rend souvent privée ou indisponible dès la fin de la diffusion.
-GONE_MARKERS = ("private video", "video unavailable", "has been removed", "live event has ended")
+# YouTube formule la vidéo privée différemment selon que la requête porte une session
+# (« This video is private », avec cookies) ou non (« Private video »).
+GONE_MARKERS = (
+    "private video", "video is private", "video unavailable", "has been removed",
+    "live event has ended",
+)
 
 # Tentatives d'enregistrement avortées d'affilée, sans pouvoir vérifier l'état du live,
 # avant de rendre la main à la surveillance (qui relancera l'enregistrement si besoin).
@@ -57,6 +62,10 @@ def _ydl_opts(cfg: Config) -> dict:
     opts = {"quiet": True, "skip_download": True, "logger": _YdlLogger()}
     if cfg.cookies:
         opts["cookiefile"] = str(cfg.cookies)
+    if cfg.extractor_args:
+        # Même syntaxe que l'option --extractor-args de la ligne de commande.
+        parsed = yt_dlp.parse_options(["--extractor-args", cfg.extractor_args])
+        opts["extractor_args"] = parsed.ydl_opts["extractor_args"]
     return opts
 
 
@@ -122,6 +131,8 @@ def build_command(live: Live, cfg: Config, started: datetime) -> list[str]:
         cmd.append("--live-from-start")
     if cfg.cookies:
         cmd += ["--cookies", str(cfg.cookies)]
+    if cfg.extractor_args:
+        cmd += ["--extractor-args", cfg.extractor_args]
     return cmd
 
 
