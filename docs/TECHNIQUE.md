@@ -3,8 +3,9 @@
 Fonctionnement détaillé du projet : flux de traitement, organisation du code, sources, base de
 données. Pour installer, ajouter une séance ou déployer, voir d'abord le [README](../README.md).
 
-Initiative citoyenne pour explorer facilement ce qui se dit et se décide au Conseil de la
-Métropole de Lyon : vidéos des séances, délibérations, procès-verbaux, votes de chaque élu.
+Initiative citoyenne pour explorer facilement ce qui se dit et se décide dans les conseils de
+huit collectivités (Métropole et Ville de Lyon, de Lille, de Nantes et de Toulouse) : vidéos des
+séances, délibérations, procès-verbaux, votes de chaque élu. Voir « Plusieurs collectivités ».
 
 Posture : **apolitique, factuelle, pédagogique, sourcée**. Tout contenu produit ou résumé
 par la plateforme renvoie à sa source (page du PV, document Agora, instant de la vidéo).
@@ -542,6 +543,57 @@ corrige pas seul, est repris par `python -m traitement.harmonisation` (simulatio
 `--appliquer` pour modifier) : fiches d'élus invalides (« le Président Bernard »), fiches en double
 d'un même élu (nom d'usage qui change), groupes des PV écrits de plusieurs façons. À lancer après
 `traitement.groupes`, puis relancer les séances (`niveau 3 <date> --depuis 2`).
+
+## Plusieurs collectivités
+
+Huit collectivités, décrites dans `traitement/collectivites.toml` : Métropole de Lyon (le flux
+d'origine, depuis 2020), Ville de Lyon, Métropole européenne de Lille, Ville de Lille, Nantes
+Métropole, Ville de Nantes, Toulouse Métropole et Ville de Toulouse (depuis mars 2026, début du
+mandat : le disque du serveur ne permet pas encore de remonter à 2020). **Ajouter une
+collectivité, c'est ajouter un bloc à ce fichier**, et un adaptateur de sources si son portail
+n'est pas déjà connu.
+
+| Collectivité | Adaptateur (`traitement/sources/adaptateurs/`) | Délibérations | PV (débats) | Vidéo |
+|---|---|---|---|---|
+| Métropole de Lyon | `agora` (flux historique, `sources/agora.py`) | Agora, PDF | lecture complète : débats, scrutins, votes nominatifs | YouTube @GrandLyonTV, lives enregistrés |
+| Ville de Lyon | `webdelib` (Webdelib+ de Digitech) | portail, PDF | lecture générique | YouTube @villedelyon |
+| Métropole européenne de Lille | `mel` (données ouvertes, API OGC) | données ouvertes ; PDF refusés au serveur (403) : lien seul | pas de PV publié | YouTube @metropoledelille (directs) |
+| Ville de Lille | `lille` (pages de lille.fr) | listes en PDF (numéro, titre, résultat), pas de PDF par délibération | pas de PV récent | Vodalys, sans texte : aucune |
+| Nantes Métropole | `arcade` (API publique du portail) | portail, PDF | lecture générique (« M. Nom : « … » ») | YouTube non répertoriée, trouvée dans l'article « L'essentiel du conseil » |
+| Ville de Nantes | `arcade` | portail, PDF | lecture générique (partie « Débats ») | Vodalys, sans texte : aucune |
+| Toulouse Métropole | `actes` (diffusion des actes) + données ouvertes (votes) | portail, PDF | lecture générique (« J-L. MOUDENC » seul sur sa ligne) | YouTube @Toulousefr |
+| Ville de Toulouse | `actes` + données ouvertes | portail, PDF | débats lus, non rattachés aux délibérations (le numéro suit le débat) | YouTube @Toulousefr |
+
+Comment c'est câblé :
+
+- **Base** : table `collectivite` (chargée depuis le TOML à chaque connexion) ; `seance`,
+  `deliberation`, `elu`, `elu_variante`, `groupe`, `mandat` et `journal` portent
+  `collectivite_id`. Numéros de délibération, élus et groupes sont propres à chaque collectivité
+  (`UNIQUE (collectivite_id, numero)`…). La migration des bases existantes (tout à
+  `collectivite_id = 1`) est faite par `outils/db.py` à la première connexion.
+- **Flux** : `python -m traitement -c <slug> …` ; `Contexte.collectivite` fixe la collectivité
+  courante (`outils/collectivites.courante()`), que lisent les fonctions des élus et des groupes.
+  Les étapes 1 à 3 aiguillent vers `etapes/generique.py` et `etapes/pv_generique.py` pour les
+  autres que la Métropole de Lyon ; les étapes 4 à 10 sont communes. Dossiers des séances :
+  `donnees/seances/<slug>/<instance>/<date>/` (la Métropole de Lyon garde `donnees/seances/<instance>/<date>/`).
+- **En lot** : `python -m traitement.lot liste` (séances de chaque collectivité depuis sa date
+  `depuis`), `python -m traitement.lot traiter [-c SLUG …] [--sans-presse] [--depuis-etape N]
+  [--jusqua-etape N]` ; le classement par le modèle de langue se lance entre les étapes 4 et 5 :
+  `python -m traitement.classement_llm -c <slug> classer`.
+- **Lecture générique des PV** (`etapes/pv_generique.py`) : points de l'ordre du jour reconnus au
+  numéro de délibération en tête de ligne, sinon au rang et au titre (« 12 - TITRE ») ; orateurs
+  « M./Mme … : », « F. NOM : » ou initiale et nom seuls sur la ligne ; réactions de la salle ;
+  en-têtes de page répétés retirés. Pas de scrutins ni de votes nominatifs (sauf la Métropole de
+  Lyon) ; les votes publiés en données ouvertes (Toulouse) donnent un scrutin par délibération.
+- **API** : paramètre `collectivite` (slug, défaut `metropole-lyon`) sur les routes du site et
+  de l'API v1, outils MCP compris ; `/api/collectivites` et `/api/v1/collectivites`.
+- **Site** : adresses `#/<slug>/…` (les anciennes, sans slug, mènent à la Métropole de Lyon) ;
+  choix de la collectivité dans une fenêtre à la première visite, gardé dans le stockage local du
+  navigateur ; logo de la collectivité dans l'en-tête, qui rouvre ce choix. Logos officiels dans
+  `front/logos/` (sites des collectivités et Wikimedia Commons ; ceux de Nantes, blancs à
+  l'origine, passés en noir).
+- **Presse** (étape 8) : médias locaux propres à chaque ville ; pour les nouvelles collectivités,
+  requêtes espacées de 3 s et arrêt propre au premier refus (403, 429, 503).
 
 ## Sources et particularités
 

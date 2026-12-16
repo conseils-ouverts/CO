@@ -1,7 +1,11 @@
-# Conseils ouverts — le moteur de recherche des conseils de la Métropole de Lyon
+# Conseils ouverts — le moteur de recherche des conseils de Lyon, Lille, Nantes et Toulouse
 
-Initiative citoyenne pour explorer ce qui se dit et se décide au Conseil de la Métropole de
-Lyon : vidéos des séances, délibérations, procès-verbaux, votes de chaque élu, depuis 2020.
+Initiative citoyenne pour explorer ce qui se dit et se décide dans les conseils de huit
+collectivités : la Métropole de Lyon (depuis 2020), la Ville de Lyon, la Métropole européenne de
+Lille, la Ville de Lille, Nantes Métropole, la Ville de Nantes, Toulouse Métropole et la Ville de
+Toulouse (depuis le début du mandat 2026-2032). Vidéos des séances, délibérations,
+procès-verbaux, votes. Ajouter une collectivité : un bloc dans `traitement/collectivites.toml`
+(voir [docs/TECHNIQUE.md](docs/TECHNIQUE.md#plusieurs-collectivités)).
 Posture : **apolitique, factuelle, pédagogique, sourcée** ; tout ce que la plateforme affiche
 renvoie à sa source (page du PV, document Agora, instant de la vidéo).
 
