@@ -21,6 +21,7 @@ Relancer ensuite les étapes 4 (synchronisation avec la vidéo) et suivantes.
 """
 
 import logging
+import os
 import re
 import sqlite3
 from collections import Counter
@@ -35,10 +36,12 @@ from ..outils.textes import cle
 
 log = logging.getLogger(__name__)
 
-CIVILITE = r"(?P<civ>M\.|Mme|MM\.|Monsieur|Madame)"
+CIVILITE = r"(?P<civ>(?i:M\.|Mme|MM\.|Monsieur|Madame))"
 # « M. Prénom NOM : texte », « Mme NOM Prénom, Adjointe : texte », « Mme la Maire : texte »
 PAROLE = re.compile(rf"^{CIVILITE}\s+(?P<qui>[^:]{{2,90}}?)\s*:\s*(?P<texte>.*)$")
 # « J-L. MOUDENC » ou « J. CARLES » seuls sur la ligne (Toulouse)
+# « F. BRIANÇON : texte » (Ville de Toulouse)
+INITIALE_PAROLE = re.compile(r"^(?P<ini>[A-Z][a-zé]?(?:-[A-Z][a-zé]?)?\.)\s+(?P<nom>[A-ZÀ-Ý][A-ZÀ-Ý'’ -]*[A-ZÀ-Ý])\s*:\s*(?P<texte>.*)$")
 ORATEUR_SEUL = re.compile(r"^(?P<ini>[A-Z][a-zé]?(?:-[A-Z][a-zé]?)?\.)\s+(?P<nom>[A-ZÀ-Ý][A-ZÀ-Ý'’ -]*[A-ZÀ-Ý])\s*$")
 FONCTIONS = re.compile(r"(?i)\b(maire|pr[ée]sidente?|vice-pr[ée]sidente?|adjointe?|conseill[eè]re?|rapporteu[rs]e?|"
                        r"secr[ée]taire|d[ée]l[ée]gu[ée]e?)\b")
@@ -87,7 +90,7 @@ def _lignes(pdf) -> list[tuple[int, str]]:
 
 
 def _civilite(c: str) -> str:
-    return "Mme" if c in ("Mme", "Madame") else "M."
+    return "Mme" if c.lower() in ("mme", "madame") else "M."
 
 
 def _orateur(m: re.Match) -> Prise | None:
@@ -105,22 +108,42 @@ def _orateur(m: re.Match) -> Prise | None:
                      fonction=nom_part.split(maxsplit=1)[-1].capitalize(), civilite=civ)
     nom = [w for w in mots if w.isupper() and len(w.strip("-'’")) > 1 or w.lower() in PARTICULES and w.isupper()]
     prenom = [w for w in mots if w not in nom]
+    if not nom and len(mots) <= 4 and mots[0][:1].isupper() and all(w[:1].isupper() or w.lower() in PARTICULES
+                                                                     for w in mots):
+        nom, prenom = mots, []               # « M. Chombart de Lauwe : » (Nantes Métropole) : le nom seul
     if not nom or any(w[:1].islower() and w.lower() not in PARTICULES for w in prenom):
         return None                          # « M. le rapporteur a dit » : pas un orateur
     return Prise("parole", m.group("texte"), 0, orateur=f"{m.group('civ')} {qui}",
                  fonction=fonction.strip() or None, nom=" ".join(nom), prenom=" ".join(prenom), civilite=civ)
 
 
-def lire(pdf, numeros: list[str]) -> list[Point]:
-    """Points de l'ordre du jour du PV et leurs prises de parole."""
+def lire(pdf, delibs: dict[str, str]) -> list[Point]:
+    """Points de l'ordre du jour du PV et leurs prises de parole (delibs : numéro → titre)."""
+    numeros = list(delibs)
     complets = sorted(numeros, key=len, reverse=True)
-    par_rang = {}
-    for n in numeros:
-        if m := re.search(r"(\d+)\D*$", n):
-            par_rang.setdefault(int(m.group(1)), n)
+    # Rang dans la séance = derniers chiffres du numéro, quand le numéro est fait ainsi (Ville de Nantes :
+    # 2026-10-09-012) ; sinon (Nantes Métropole : 2026-104) le point est reconnu à son titre.
+    par_rang = {int(n.rsplit("-", 1)[1]): n for n in numeros if re.fullmatch(r"\d{4}-\d\d-\d\d-\d+", n)}
+    titres = [(cle(t or ""), n) for n, t in delibs.items()]
+
+    def par_titre(titre: str) -> str | None:
+        k = cle(titre)
+        meilleur, score = None, 0
+        for kt, n in titres:
+            p = len(os.path.commonprefix([k, kt]))
+            if p > score:
+                meilleur, score = n, p
+        return meilleur if score >= min(25, len(k) - 3) else None
+
     lignes = _lignes(pdf)
     # Les numéros complets en tête de ligne suffisent-ils (Toulouse, Ville de Lyon) ? Sinon, les rangs (Nantes).
     par_numero = sum(1 for _, l in lignes if any(l.startswith(n) for n in complets)) >= 2
+
+    # Orateur seul sur sa ligne (Toulouse Métropole) : seulement si c'est la forme du PV ; ailleurs, une
+    # telle ligne est un rapporteur en tête de délibération (« M. AFFILE », Nantes Métropole).
+    seuls = sum(1 for _, l in lignes if ORATEUR_SEUL.match(l))
+    paroles = sum(1 for _, l in lignes if (m := PAROLE.match(l)) and _orateur(m) or INITIALE_PAROLE.match(l))
+    orateur_seul = seuls > paroles
 
     points = [Point("Ouverture de la séance", 1)]
     courante: Prise | None = None
@@ -130,8 +153,8 @@ def lire(pdf, numeros: list[str]) -> list[Point]:
             # Un numéro seul sur sa ligne est une entrée du sommaire, pas un point de l'ordre du jour.
             numero = next((n for n in complets if l.startswith(n) and not l[len(n):len(n) + 1].isalnum()
                            and len(l[len(n):].strip(" -–:")) >= 8), None)
-        elif (m := RANG.match(l)) and int(m.group("rang")) in par_rang:
-            numero = par_rang[int(m.group("rang"))]
+        elif m := RANG.match(l):
+            numero = par_titre(m.group("titre")) or par_rang.get(int(m.group("rang")))
         if numero:
             titre = re.sub(r"^[\s\-–:]+", "", l[len(numero):] if l.startswith(numero) else RANG.match(l).group("titre"))
             points.append(Point(titre.strip() or numero, page, numero))
@@ -142,7 +165,12 @@ def lire(pdf, numeros: list[str]) -> list[Point]:
             points[-1].prises.append(p)
             courante = p
             continue
-        if m := ORATEUR_SEUL.match(l):
+        if m := INITIALE_PAROLE.match(l):
+            ini, nom = m.group("ini"), m.group("nom").strip()
+            courante = Prise("parole", m.group("texte"), page, orateur=f"{ini} {nom}", nom=nom, initiale=ini[0])
+            points[-1].prises.append(courante)
+            continue
+        if orateur_seul and (m := ORATEUR_SEUL.match(l)):
             ini, nom = m.group("ini"), m.group("nom").strip()
             courante = Prise("parole", "", page, orateur=f"{ini} {nom}", nom=nom, initiale=ini[0])
             points[-1].prises.append(courante)
@@ -157,10 +185,14 @@ def lire(pdf, numeros: list[str]) -> list[Point]:
             points[-1].prises[-1].texte += " " + l
         else:
             points[-1].prises.append(Prise("recit", l, page))
-    for pt in points:   # coupures de fin de ligne
+    for pt in points:   # coupures de fin de ligne, guillemets autour des propos (Nantes Métropole)
         for p in pt.prises:
             p.texte = re.sub(r"(\w)- (\w)", r"\1\2", re.sub(r"\s+", " ", p.texte)).strip()
+            if p.type == "parole" and p.texte.startswith("«") and p.texte.endswith("»"):
+                p.texte = p.texte[1:-1].strip()
         pt.prises = [p for p in pt.prises if p.texte]
+    if len(points) == 1:
+        points[0].titre = "Débats de la séance"      # aucun point de l'ordre du jour reconnu
     return [pt for pt in points if pt.paroles]
 
 
@@ -170,8 +202,9 @@ def executer(ctx: Contexte) -> str:
         raise EtapeIgnoree("PV pas encore publié")
     conn = ctx.conn
     seance_id = ctx.seance_id()
-    delibs = dict(conn.execute("SELECT numero, id FROM deliberation WHERE seance_id = ?", (seance_id,)))
-    points = lire(pdf, list(delibs))
+    rows = conn.execute("SELECT numero, id, titre FROM deliberation WHERE seance_id = ?", (seance_id,)).fetchall()
+    delibs = {r[0]: r[1] for r in rows}
+    points = lire(pdf, {r[0]: r[2] for r in rows})
     if not points or sum(pt.paroles for pt in points) < 5:
         raise EtapeIgnoree("PV sans prises de parole repérables (forme non reconnue ou PV succinct)")
     jour = ctx.date.isoformat()
