@@ -14,7 +14,7 @@ import sqlite3
 from fastapi import APIRouter, Depends, Query
 
 from . import moteur
-from .base import connexion, rows
+from .base import collectivite, connexion, rows
 
 router = APIRouter(prefix="/api/recherche", tags=["recherche"])
 
@@ -30,22 +30,22 @@ def recherche(q: str = Query(..., min_length=2), limite: int = Query(20, le=100)
               jusqua: str | None = Query(None, pattern=r"^\d{4}-\d{2}-\d{2}$"),
               tri: str = Query("pertinence", pattern="^(pertinence|date)$"), section: int | None = None,
               video: int | None = None, de_ms: int | None = Query(None, ge=0), a_ms: int | None = Query(None, ge=0),
-              conn: sqlite3.Connection = Depends(connexion)) -> dict:
+              cid: int = Depends(collectivite), conn: sqlite3.Connection = Depends(connexion)) -> dict:
     """Les trois sources (ou une seule avec `type`), et le nombre total de résultats de chacune."""
     return chercher(conn, q, type=type, limite=limite, decalage=decalage, elu=elu, depuis=depuis, jusqua=jusqua,
-                    tri=tri, section=section, video=video, de_ms=de_ms, a_ms=a_ms)
+                    tri=tri, section=section, video=video, de_ms=de_ms, a_ms=a_ms, collectivite_id=cid)
 
 
 def chercher(conn: sqlite3.Connection, q: str, type: str | None = None, limite: int = 20, decalage: int = 0,
              elu: int | None = None, depuis: str | None = None, jusqua: str | None = None,
              tri: str = "pertinence", section: int | None = None, video: int | None = None,
-             de_ms: int | None = None, a_ms: int | None = None) -> dict:
+             de_ms: int | None = None, a_ms: int | None = None, collectivite_id: int | None = 1) -> dict:
     types = (type,) if type else TYPES
     out = {t: [] for t in types} | {"totaux": {t: 0 for t in types}}
     r = moteur.requete(q, conn)
     if r is None:
         return out
-    periode = Periode(depuis, jusqua)
+    periode = Periode(depuis, jusqua, collectivite_id)
     for t in types:
         if elu is not None and t != "debats":
             continue          # seuls les débats du PV nomment l'orateur
@@ -55,13 +55,16 @@ def chercher(conn: sqlite3.Connection, q: str, type: str | None = None, limite: 
 
 
 class Periode:
-    """Filtre sur la date de la séance (colonne SQL donnée)."""
+    """Filtre sur la séance : sa date (colonne SQL donnée) et sa collectivité (None : toutes)."""
 
-    def __init__(self, depuis: str | None, jusqua: str | None):
+    def __init__(self, depuis: str | None, jusqua: str | None, collectivite_id: int | None = None):
         self.bornes = [(">=", depuis), ("<=", jusqua)]
+        self.collectivite_id = collectivite_id
 
     def sql(self, colonne: str) -> tuple[str, list]:
         conds = [(f"{colonne} {op} ?", v) for op, v in self.bornes if v]
+        if self.collectivite_id is not None:
+            conds.append((f"{colonne.split('.')[0]}.collectivite_id = ?", self.collectivite_id))
         return "".join(f" AND {c}" for c, _ in conds), [v for _, v in conds]
 
 

@@ -133,3 +133,26 @@ button.lien:hover { text-decoration: underline; }
 .fiche th { width: 11rem; }
 .youtube { aspect-ratio: 16 / 9; border-radius: var(--rayon); overflow: hidden; background: #000; }
 .youtube iframe { width: 100%; height: 100%; border: 0; display: block; }
+
+/* Collectivité en cours (en-tête) et choix de la collectivité (modale). */
+header.site .univers { display: flex; align-items: center; gap: .5rem; background: none; border: 1px solid var(--trait);
+  border-radius: 999px; padding: .2rem .7rem .2rem .3rem; cursor: pointer; max-width: 100%; }
+header.site .univers:hover, header.site .univers:focus-visible { border-color: var(--accent); }
+header.site .univers img { height: 28px; width: auto; max-width: 90px; object-fit: contain; border-radius: 4px; background: #fff; padding: 2px; }
+header.site .univers .nom { font-weight: 600; font-size: .92rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+header.site .univers .changer { color: var(--accent); font-size: .8rem; }
+.modale-fond { position: fixed; inset: 0; background: rgba(0,0,0,.45); z-index: 50; display: flex;
+  align-items: flex-start; justify-content: center; padding: 4vh 1rem; overflow-y: auto; }
+.modale { position: relative; background: var(--carte); border-radius: var(--rayon); box-shadow: 0 10px 40px rgba(0,0,0,.25);
+  padding: 1.4rem; width: min(820px, 100%); }
+.modale h2 { margin-top: 0; padding-right: 2rem; }
+.modale .fermer { position: absolute; top: .6rem; right: .8rem; background: none; border: 0; font-size: 1.6rem;
+  line-height: 1; cursor: pointer; color: var(--doux); }
+.choix-villes { display: grid; gap: 1rem; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); margin-top: 1rem; }
+.choix-ville h3 { margin: 0 0 .4rem; color: var(--doux); font-size: .85rem; text-transform: uppercase; letter-spacing: .04em; }
+.choix-collectivite { display: flex; align-items: center; gap: .8rem; width: 100%; text-align: left; cursor: pointer;
+  background: var(--fond); border: 1px solid var(--trait); border-radius: var(--rayon); padding: .6rem .8rem; margin-bottom: .5rem; }
+.choix-collectivite:hover, .choix-collectivite:focus-visible { border-color: var(--accent); background: var(--accent-fond); }
+.choix-collectivite.actif { border-color: var(--accent); box-shadow: inset 3px 0 0 var(--accent); }
+.choix-collectivite img { width: 72px; height: 44px; object-fit: contain; flex: none; background: #fff; border-radius: 6px; padding: 3px; }
+@media (max-width: 600px) { header.site .univers .changer { display: none; } .choix-villes { grid-template-columns: 1fr; } }

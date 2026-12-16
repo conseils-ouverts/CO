@@ -11,7 +11,7 @@ from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import deliberations, elus, mcp_serveur, recherche, referentiels, seances, swagger, v1
+from . import collectivites, deliberations, elus, mcp_serveur, recherche, referentiels, seances, swagger, v1
 from .base import DATA_DIR
 from .limite import LimiteDebit
 
@@ -29,8 +29,9 @@ async def lifespan(_app: FastAPI):
 
 
 app = FastAPI(title="Conseils ouverts — API du site", version="0.1", lifespan=lifespan, docs_url=None, redoc_url=None,
-              description="Séances du Conseil de la Métropole de Lyon : délibérations, débats, votes, vidéos.")
-for module in (seances, deliberations, elus, referentiels, recherche):
+              description="Séances des conseils de Lyon, Lille, Nantes et Toulouse (villes et métropoles) : "
+                          "délibérations, débats, votes, vidéos. Paramètre `collectivite` : slug, voir /api/collectivites.")
+for module in (collectivites, seances, deliberations, elus, referentiels, recherche):
     app.include_router(module.router)
 swagger.ajouter(app, "/openapi.json")
 app.mount("/api/v1", v1.app)

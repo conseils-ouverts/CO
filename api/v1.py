@@ -27,6 +27,10 @@ def Mandat():
     return Query(None, pattern=r"^\d{4}-\d{4}$", description="période du mandat, par exemple « 2020-2026 » (voir /mandats)")
 
 
+def Collectivite():
+    return Query(None, description="collectivité (slug, voir /collectivites) ; par défaut la Métropole de Lyon")
+
+
 router = APIRouter()
 
 
@@ -37,15 +41,20 @@ def _ou_404(fonction, *args, **kwargs):
         raise HTTPException(404, str(e)) from e
 
 
+@router.get("/collectivites", tags=["généralités"], summary="Collectivités couvertes")
+def collectivites(conn: sqlite3.Connection = Depends(connexion)) -> list[dict]:
+    return r.collectivites(conn)
+
+
 @router.get("/statistiques", tags=["généralités"], summary="Vue d'ensemble de la base")
-def statistiques(conn: sqlite3.Connection = Depends(connexion)) -> dict:
-    return r.statistiques(conn)
+def statistiques(collectivite: str | None = Collectivite(), conn: sqlite3.Connection = Depends(connexion)) -> dict:
+    return r.statistiques(conn, collectivite=collectivite)
 
 
 @router.get("/recherche", tags=["généralités"], summary="Recherche plein texte (délibérations, débats, vidéos)")
 def recherche(q: str = Query(..., min_length=2), limite: int = Query(10, ge=1, le=50),
-              conn: sqlite3.Connection = Depends(connexion)) -> dict:
-    return r.recherche(conn, q, limite)
+              collectivite: str | None = Collectivite(), conn: sqlite3.Connection = Depends(connexion)) -> dict:
+    return r.recherche(conn, q, limite, collectivite=collectivite)
 
 
 @router.get("/referentiels", tags=["généralités"], summary="Thématiques et types d'acte")
@@ -55,21 +64,21 @@ def referentiels(conn: sqlite3.Connection = Depends(connexion)) -> dict:
 
 @router.get("/seances", tags=["séances"], summary="Liste des séances")
 def seances(annee: int | None = None, instance: Literal["conseil", "commission_permanente"] | None = None,
-            limite: int = Limite(), decalage: int = Decalage(), conn: sqlite3.Connection = Depends(connexion)) -> dict:
-    return r.seances(conn, annee, instance, limite, decalage)
+            limite: int = Limite(), decalage: int = Decalage(), collectivite: str | None = Collectivite(), conn: sqlite3.Connection = Depends(connexion)) -> dict:
+    return r.seances(conn, annee, instance, limite, decalage, collectivite=collectivite)
 
 
 @router.get("/seances/{date}", tags=["séances"], summary="Détail d'une séance")
 def seance(date: str, instance: Literal["conseil", "commission_permanente"] = "conseil",
-           conn: sqlite3.Connection = Depends(connexion)) -> dict:
-    return _ou_404(r.seance, conn, date, instance)
+           collectivite: str | None = Collectivite(), conn: sqlite3.Connection = Depends(connexion)) -> dict:
+    return _ou_404(r.seance, conn, date, instance, collectivite=collectivite)
 
 
 @router.get("/seances/{date}/transcription", tags=["séances"], summary="Texte horodaté de la vidéo")
 def transcription(date: str, instance: Literal["conseil", "commission_permanente"] = "conseil",
                   debut_s: int = Query(0, ge=0), duree_s: int = Query(600, ge=1, le=3600),
-                  q: str | None = None, conn: sqlite3.Connection = Depends(connexion)) -> dict:
-    return _ou_404(r.transcription, conn, date, instance, debut_s, duree_s, q)
+                  q: str | None = None, collectivite: str | None = Collectivite(), conn: sqlite3.Connection = Depends(connexion)) -> dict:
+    return _ou_404(r.transcription, conn, date, instance, debut_s, duree_s, q, collectivite=collectivite)
 
 
 @router.get("/deliberations", tags=["délibérations"], summary="Recherche de délibérations")
@@ -78,14 +87,14 @@ def deliberations(q: str | None = None, date: str | None = Date(), depuis: str |
                   statut: Literal["adoptee", "rejetee", "retiree"] | None = None,
                   division: Literal["consensuel", "majorite_nette", "clive"] | None = None,
                   limite: int = Limite(), decalage: int = Decalage(),
-                  conn: sqlite3.Connection = Depends(connexion)) -> dict:
+                  collectivite: str | None = Collectivite(), conn: sqlite3.Connection = Depends(connexion)) -> dict:
     return r.deliberations(conn, q, date, depuis, jusqua, thematique, type_acte, commission, statut, division,
-                           limite, decalage)
+                           limite, decalage, collectivite=collectivite)
 
 
-@router.get("/deliberations/{numero}", tags=["délibérations"], summary="Détail d'une délibération")
-def deliberation(numero: str, conn: sqlite3.Connection = Depends(connexion)) -> dict:
-    return _ou_404(r.deliberation, conn, numero)
+@router.get("/deliberations/{numero:path}", tags=["délibérations"], summary="Détail d'une délibération")
+def deliberation(numero: str, collectivite: str | None = Collectivite(), conn: sqlite3.Connection = Depends(connexion)) -> dict:
+    return _ou_404(r.deliberation, conn, numero, collectivite=collectivite)
 
 
 @router.get("/scrutins/{scrutin_id}", tags=["votes"], summary="Un scrutin et ses votes nominatifs")
@@ -96,14 +105,14 @@ def scrutin(scrutin_id: int, conn: sqlite3.Connection = Depends(connexion)) -> d
 @router.get("/interventions", tags=["débats"], summary="Prises de parole des procès-verbaux")
 def interventions(q: str | None = None, date: str | None = Date(), elu_id: int | None = None,
                   depuis: str | None = Date(), jusqua: str | None = Date(), limite: int = Query(20, ge=1, le=r.LIMITE_MAX),
-                  decalage: int = Decalage(), conn: sqlite3.Connection = Depends(connexion)) -> dict:
-    return r.interventions(conn, q, date, elu_id, depuis, jusqua, limite, decalage)
+                  decalage: int = Decalage(), collectivite: str | None = Collectivite(), conn: sqlite3.Connection = Depends(connexion)) -> dict:
+    return r.interventions(conn, q, date, elu_id, depuis, jusqua, limite, decalage, collectivite=collectivite)
 
 
 @router.get("/elus", tags=["élus et groupes"], summary="Liste des élus")
 def elus(q: str | None = None, mandat: str | None = Mandat(), groupe_id: int | None = None,
-         limite: int = Limite(), decalage: int = Decalage(), conn: sqlite3.Connection = Depends(connexion)) -> dict:
-    return r.elus(conn, q, mandat, groupe_id, limite, decalage)
+         limite: int = Limite(), decalage: int = Decalage(), collectivite: str | None = Collectivite(), conn: sqlite3.Connection = Depends(connexion)) -> dict:
+    return r.elus(conn, q, mandat, groupe_id, limite, decalage, collectivite=collectivite)
 
 
 @router.get("/elus/{elu_id}", tags=["élus et groupes"], summary="Fiche d'un élu")
@@ -126,14 +135,14 @@ def interventions_elu(elu_id: int, q: str | None = None, limite: int = Query(20,
 
 
 @router.get("/mandats", tags=["élus et groupes"], summary="Mandats")
-def mandats(conn: sqlite3.Connection = Depends(connexion)) -> list[dict]:
-    return r.mandats(conn)
+def mandats(collectivite: str | None = Collectivite(), conn: sqlite3.Connection = Depends(connexion)) -> list[dict]:
+    return r.mandats(conn, collectivite=collectivite)
 
 
 @router.get("/groupes", tags=["élus et groupes"], summary="Groupes politiques")
 def groupes(mandat: str | None = Mandat(),
-            conn: sqlite3.Connection = Depends(connexion)) -> list[dict]:
-    return r.groupes(conn, mandat)
+            collectivite: str | None = Collectivite(), conn: sqlite3.Connection = Depends(connexion)) -> list[dict]:
+    return r.groupes(conn, mandat, collectivite=collectivite)
 
 
 @router.get("/groupes/{groupe_id}", tags=["élus et groupes"], summary="Un groupe et ses membres")
@@ -144,14 +153,18 @@ def groupe(groupe_id: int, conn: sqlite3.Connection = Depends(connexion)) -> dic
 @router.get("/moments", tags=["moments"], summary="Moments clés ou moments « crousti »")
 def moments(type: Literal["cles", "crousti"] = "cles", date: str | None = Date(), depuis: str | None = Date(),
             jusqua: str | None = Date(), limite: int = Limite(), decalage: int = Decalage(),
-            conn: sqlite3.Connection = Depends(connexion)) -> dict:
-    return r.moments(conn, type, date, "conseil", depuis, jusqua, limite, decalage)
+            collectivite: str | None = Collectivite(), conn: sqlite3.Connection = Depends(connexion)) -> dict:
+    return r.moments(conn, type, date, "conseil", depuis, jusqua, limite, decalage, collectivite=collectivite)
 
 
 DESCRIPTION = """\
-Données publiques du **Conseil de la Métropole de Lyon** depuis avril 2020, en lecture seule et
-sans clé : séances, délibérations, débats (procès-verbaux), votes, élus et groupes politiques,
-transcription des vidéos. Chaque objet porte ses **sources** (Agora, page du PV, instant de la vidéo).
+Données publiques des conseils de **huit collectivités** (Métropole et Ville de Lyon, de Lille,
+de Nantes et de Toulouse), en lecture seule et sans clé : séances, délibérations, débats
+(procès-verbaux), votes, élus et groupes politiques, transcription des vidéos. Chaque objet porte
+ses **sources** (document officiel, page du PV, instant de la vidéo).
+
+Paramètre **`collectivite`** (slug, liste dans `/collectivites`) : sans lui, la Métropole de Lyon,
+couverte depuis avril 2020 ; les autres depuis le début du mandat 2026-2032.
 
 Limite : 60 requêtes par minute et par adresse IP (réponse 429 au-delà). Guide complet :
 [documentation](https://conseils-ouverts.org/documentation/?doc=api).

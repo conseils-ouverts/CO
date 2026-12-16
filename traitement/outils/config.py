@@ -1,5 +1,6 @@
 """Chemins et réglages du flux de traitement."""
 
+import os
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
@@ -36,4 +37,8 @@ class Settings:
 
     def relative(self, path: Path) -> str:
         """Chemin tel qu'enregistré en base : relatif au dossier de données."""
-        return path.resolve().relative_to(self.data_dir.resolve()).as_posix()
+        # Sans résoudre les liens d'abord : une copie de travail peut lier seances/ ailleurs.
+        try:
+            return Path(os.path.abspath(path)).relative_to(os.path.abspath(self.data_dir)).as_posix()
+        except ValueError:
+            return path.resolve().relative_to(self.data_dir.resolve()).as_posix()

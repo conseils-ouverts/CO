@@ -6,7 +6,7 @@ import sqlite3
 from fastapi import APIRouter, Depends, HTTPException, Query
 
 from . import moteur
-from .base import connexion, fichier_url, row, rows
+from .base import collectivite, connexion, fichier_url, row, rows
 
 router = APIRouter(prefix="/api/deliberations", tags=["délibérations"])
 
@@ -16,8 +16,8 @@ def recherche(q: str | None = None, seance_id: int | None = None, thematique: st
               commission: str | None = None, type_acte: str | None = None, statut: str | None = None,
               division: str | None = Query(None, pattern="^(consensuel|majorite_nette|clive)$"),
               limite: int = Query(50, le=500), decalage: int = 0,
-              conn: sqlite3.Connection = Depends(connexion)) -> dict:
-    where, params = ["1 = 1"], []
+              cid: int = Depends(collectivite), conn: sqlite3.Connection = Depends(connexion)) -> dict:
+    where, params = ["d.collectivite_id = ?"], [cid]
     join_fts, ordre_params = "", []
     if r := moteur.requete(q, conn):
         join_fts = "JOIN recherche_deliberation f ON f.rowid = d.id"
@@ -58,8 +58,9 @@ def recherche(q: str | None = None, seance_id: int | None = None, thematique: st
     return {"total": total, "resultats": resultats}
 
 
-@router.get("/{numero}")
-def detail(numero: str, conn: sqlite3.Connection = Depends(connexion)) -> dict:
+@router.get("/{numero:path}")
+def detail(numero: str, cid: int = Depends(collectivite), conn: sqlite3.Connection = Depends(connexion)) -> dict:
+    """Une délibération, par son numéro (propre à chaque collectivité)."""
     d = row(conn.execute("""
         SELECT d.*, s.date, s.titre AS seance, s.instance, e.prenom || ' ' || e.nom AS rapporteur_elu,
                dd.division, dd.libelle AS division_libelle, dd.base AS division_base,
@@ -69,7 +70,7 @@ def detail(numero: str, conn: sqlite3.Connection = Depends(connexion)) -> dict:
         LEFT JOIN elu e ON e.id = d.rapporteur_elu_id
         LEFT JOIN deliberation_division dd ON dd.deliberation_id = d.id
         LEFT JOIN classement c ON c.deliberation_id = d.id LEFT JOIN type_acte ta ON ta.id = c.type_acte_id
-        WHERE d.numero = ?""", (numero,)))
+        WHERE d.numero = ? AND d.collectivite_id = ?""", (numero, cid)))
     if d is None:
         raise HTTPException(404, "délibération inconnue")
     did = d["id"]

@@ -4,23 +4,24 @@ import sqlite3
 
 from fastapi import APIRouter, Depends, HTTPException
 
-from .base import connexion, row, rows
+from .base import collectivite, connexion, row, rows
 
 router = APIRouter(prefix="/api/elus", tags=["élus"])
 
 
 @router.get("")
-def liste(conn: sqlite3.Connection = Depends(connexion)) -> list[dict]:
+def liste(cid: int = Depends(collectivite), conn: sqlite3.Connection = Depends(connexion)) -> list[dict]:
     return rows(conn.execute("""
         SELECT e.id, e.civilite, e.prenom, e.nom,
                (SELECT g.nom FROM presence p JOIN groupe g ON g.id = p.groupe_id JOIN seance s ON s.id = p.seance_id
                 WHERE p.elu_id = e.id ORDER BY s.date DESC LIMIT 1) AS groupe
-        FROM elu e ORDER BY e.nom, e.prenom"""))
+        FROM elu e WHERE e.collectivite_id = ? ORDER BY e.nom, e.prenom""", (cid,)))
 
 
 @router.get("/{elu_id}")
 def detail(elu_id: int, conn: sqlite3.Connection = Depends(connexion)) -> dict:
-    e = row(conn.execute("SELECT * FROM elu WHERE id = ?", (elu_id,)))
+    e = row(conn.execute("SELECT e.*, c.slug AS collectivite FROM elu e JOIN collectivite c ON c.id = e.collectivite_id "
+                         "WHERE e.id = ?", (elu_id,)))
     if e is None:
         raise HTTPException(404, "élu inconnu")
     e["presences"] = rows(conn.execute("""

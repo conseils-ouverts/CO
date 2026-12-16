@@ -5,6 +5,8 @@ import sqlite3
 from collections.abc import Iterator
 from pathlib import Path
 
+from fastapi import Depends, HTTPException, Query
+
 from traitement.outils.config import BASE, ROOT
 
 DATA_DIR = Path(os.environ.get("CONSEILS_OUVERTS_DONNEES", ROOT / "donnees")).resolve()
@@ -19,6 +21,26 @@ def connexion() -> Iterator[sqlite3.Connection]:
         yield conn
     finally:
         conn.close()
+
+
+DEFAUT = "metropole-lyon"   # les anciens liens et l'API sans paramètre désignent la Métropole de Lyon
+
+
+def id_collectivite(conn: sqlite3.Connection, slug: str | None) -> int:
+    r = conn.execute("SELECT id FROM collectivite WHERE slug = ?", (slug or DEFAUT,)).fetchone()
+    if r is None:
+        raise HTTPException(404, f"collectivité inconnue : {slug}")
+    return r[0]
+
+
+def collectivite(collectivite: str = Query(DEFAUT, description="Collectivité (slug, voir /api/collectivites)"),
+                 conn: sqlite3.Connection = Depends(connexion)) -> int:
+    """Dépendance FastAPI : identifiant de la collectivité demandée."""
+    return id_collectivite(conn, collectivite)
+
+
+def slug_collectivite(conn: sqlite3.Connection, cid: int) -> str:
+    return conn.execute("SELECT slug FROM collectivite WHERE id = ?", (cid,)).fetchone()[0]
 
 
 def rows(cursor) -> list[dict]:

@@ -1,9 +1,11 @@
 # Serveur MCP — interroger les conseils avec un assistant IA
 
 Le serveur MCP (*Model Context Protocol*) permet à un assistant comme Claude de consulter
-directement les séances du **Conseil de la Métropole de Lyon** : il cherche les délibérations, lit
-les débats, compare les votes des groupes et répond en citant ses sources (page du procès-verbal,
-instant de la vidéo).
+directement les séances des conseils de **huit collectivités** (Métropole et Ville de Lyon, de
+Lille, de Nantes et de Toulouse) : il cherche les délibérations, lit les débats, compare les votes
+des groupes et répond en citant ses sources (page du procès-verbal, instant de la vidéo). L'outil
+`collectivites` donne leurs slugs ; chaque outil accepte `collectivite`, la Métropole de Lyon par
+défaut.
 
 - Adresse : `https://conseils-ouverts.org/mcp`
 - Transport : HTTP « streamable » (spécification MCP 2025-06-18), sans état, **sans clé**
@@ -39,6 +41,7 @@ Un client qui ne parle que le transport `stdio` peut passer par un pont, par exe
 
 | Outil | Ce qu'il fait |
 |---|---|
+| `collectivites()` | Les huit collectivités : slug à passer en `collectivite` aux autres outils, période, volume |
 | `rechercher(q)` | Recherche plein texte dans les délibérations, les débats et le texte des vidéos ; point de départ d'une question ouverte |
 | `statistiques()` | Période couverte, nombre de séances, mandats et présidents |
 | `lister_seances(annee, instance)` | Séances, les plus récentes d'abord |

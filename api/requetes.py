@@ -1,6 +1,8 @@
 """Requêtes de l'API publique (v1) et du serveur MCP : une seule implémentation, deux accès.
 
 Conventions des résultats :
+- une collectivité est désignée par son slug (`collectivite`, voir collectivites()) ; sans lui,
+  la Métropole de Lyon. Un élu, un groupe ou un scrutin désigné par son identifiant porte déjà la sienne ;
 - une séance est désignée par sa date (AAAA-MM-JJ) et son instance (« conseil » par défaut) ;
 - les listes sont paginées : {"total", "limite", "decalage", "resultats"} ;
 - chaque objet porte ses sources (« sources ») : page Agora, PDF officiel et page du PV,
@@ -11,6 +13,7 @@ Conventions des résultats :
 import json
 import os
 import sqlite3
+from urllib.parse import quote
 
 from . import moteur
 
@@ -18,6 +21,7 @@ SITE = os.environ.get("CONSEILS_OUVERTS_SITE", "https://conseils-ouverts.org").r
 LIMITE_MAX = 200
 INSTANCES = ("conseil", "commission_permanente")
 POSITIONS = ("pour", "contre", "abstention", "ne_prend_pas_part", "non_votant")
+DEFAUT = "metropole-lyon"
 
 
 class Introuvable(LookupError):
@@ -53,8 +57,34 @@ def _bornes(limite: int, decalage: int) -> tuple[int, int]:
     return max(1, min(limite, LIMITE_MAX)), max(0, decalage)
 
 
-def _seance_id(conn: sqlite3.Connection, date: str, instance: str = "conseil") -> dict:
-    s = _row(conn.execute("SELECT id, url_agora FROM seance WHERE date = ? AND instance = ?", (date, instance)))
+def _cid(conn: sqlite3.Connection, collectivite: str | None) -> int:
+    r = conn.execute("SELECT id FROM collectivite WHERE slug = ?", (collectivite or DEFAUT,)).fetchone()
+    if r is None:
+        raise Introuvable(f"collectivité inconnue : {collectivite} (voir la liste des collectivités)")
+    return r[0]
+
+
+def _slug(conn: sqlite3.Connection, cid: int) -> str:
+    return conn.execute("SELECT slug FROM collectivite WHERE id = ?", (cid,)).fetchone()[0]
+
+
+def lien(slug: str, chemin: str) -> str:
+    """Page de la plateforme : https://conseils-ouverts.org/#/<collectivité>/<chemin>."""
+    return f"{SITE}/#/{slug}/{chemin}"
+
+
+def collectivites(conn) -> list[dict]:
+    return _rows(conn.execute("""
+        SELECT c.slug, c.nom, c.nature, c.ville, c.assemblee, c.depuis,
+               (SELECT count(*) FROM seance s WHERE s.collectivite_id = c.id) AS nb_seances,
+               (SELECT count(*) FROM deliberation d WHERE d.collectivite_id = c.id) AS nb_deliberations,
+               (SELECT max(s.date) FROM seance s WHERE s.collectivite_id = c.id) AS derniere_seance
+        FROM collectivite c ORDER BY c.id"""))
+
+
+def _seance_id(conn: sqlite3.Connection, date: str, instance: str = "conseil", cid: int = 1) -> dict:
+    s = _row(conn.execute("SELECT id, url_agora FROM seance WHERE date = ? AND instance = ? AND collectivite_id = ?",
+                          (date, instance, cid)))
     if s is None:
         raise Introuvable(f"aucune séance « {instance} » le {date}")
     return s
@@ -75,9 +105,9 @@ def _pv_source(pv: dict | None, page_pv: int | None) -> str | None:
 # --- Séances -----------------------------------------------------------------------------------
 
 def seances(conn, annee: int | None = None, instance: str | None = None,
-            limite: int = 50, decalage: int = 0) -> dict:
+            limite: int = 50, decalage: int = 0, collectivite: str | None = None) -> dict:
     limite, decalage = _bornes(limite, decalage)
-    where, params = ["1 = 1"], []
+    where, params = ["s.collectivite_id = ?"], [_cid(conn, collectivite)]
     if annee:
         where.append("substr(s.date, 1, 4) = ?")
         params.append(str(annee))
@@ -103,8 +133,9 @@ def seances(conn, annee: int | None = None, instance: str | None = None,
 NIVEAUX = {1: "ordre du jour et vidéo", 2: "délibérations et compte-rendu", 3: "procès-verbal"}
 
 
-def seance(conn, date: str, instance: str = "conseil") -> dict:
-    sid = _seance_id(conn, date, instance)["id"]
+def seance(conn, date: str, instance: str = "conseil", collectivite: str | None = None) -> dict:
+    cid = _cid(conn, collectivite)
+    sid = _seance_id(conn, date, instance, cid)["id"]
     s = _row(conn.execute("SELECT s.id, s.date, s.instance, s.titre, s.debut, s.fin, s.url_agora, s.informations, "
                           "n.niveau FROM seance s JOIN seance_niveau n ON n.seance_id = s.id WHERE s.id = ?", (sid,)))
     s["niveau_libelle"] = NIVEAUX[s["niveau"]]
@@ -120,8 +151,12 @@ def seance(conn, date: str, instance: str = "conseil") -> dict:
                                        "ORDER BY ordre", (sid,)))
     s["nb_deliberations"] = conn.execute("SELECT count(*) FROM deliberation WHERE seance_id = ?", (sid,)).fetchone()[0]
     s["nb_scrutins"] = conn.execute("SELECT count(*) FROM scrutin WHERE seance_id = ?", (sid,)).fetchone()[0]
-    s["moments_cles"] = moments(conn, "cles", date=date, instance=instance, limite=LIMITE_MAX)["resultats"]
-    s["sources"] = {"agora": s.pop("url_agora"), "plateforme": f"{SITE}/#/seance/{s.pop('id')}"}
+    s["moments_cles"] = moments(conn, "cles", date=date, instance=instance, limite=LIMITE_MAX,
+                                collectivite=collectivite)["resultats"]
+    s["collectivite"] = _slug(conn, cid)
+    officielle = s.pop("url_agora")   # « agora » : ancien nom, gardé pour la compatibilité de l'API v1
+    s["sources"] = {"officielle": officielle, "agora": officielle,
+                    "plateforme": lien(s["collectivite"], f"seance/{s.pop('id')}")}
     return s
 
 
@@ -130,9 +165,11 @@ def seance(conn, date: str, instance: str = "conseil") -> dict:
 def deliberations(conn, q: str | None = None, date: str | None = None, depuis: str | None = None,
                   jusqua: str | None = None, thematique: str | None = None, type_acte: str | None = None,
                   commission: str | None = None, statut: str | None = None, division: str | None = None,
-                  limite: int = 50, decalage: int = 0) -> dict:
+                  limite: int = 50, decalage: int = 0, collectivite: str | None = None) -> dict:
     limite, decalage = _bornes(limite, decalage)
-    where, params, join = ["1 = 1"], [], ""
+    cid = _cid(conn, collectivite)
+    slug = _slug(conn, cid)
+    where, params, join = ["d.collectivite_id = ?"], [cid], ""
     if fq := fts(q, conn):
         join = "JOIN recherche_deliberation f ON f.rowid = d.id"
         where.append("recherche_deliberation MATCH ?")
@@ -168,7 +205,7 @@ def deliberations(conn, q: str | None = None, date: str | None = None, depuis: s
                {extrait} AS extrait
         {base} ORDER BY {ordre} LIMIT ? OFFSET ?""", [*params, *ordre_params, limite, decalage]))
     for d in res:
-        d["sources"] = {"plateforme": f"{SITE}/#/deliberation/{d['numero']}"}
+        d["sources"] = {"plateforme": lien(slug, f"deliberation/{quote(d['numero'], safe='')}")}
     return page(total, limite, decalage, res)
 
 
@@ -191,7 +228,8 @@ def _video_scrutin(conn, scrutin_id: int) -> str | None:
     return youtube(r["youtube_id"], r["instant_ms"]) if r else None
 
 
-def deliberation(conn, numero: str, debat_max: int = 60) -> dict:
+def deliberation(conn, numero: str, debat_max: int = 60, collectivite: str | None = None) -> dict:
+    cid = _cid(conn, collectivite)
     d = _row(conn.execute("""
         SELECT d.id, d.seance_id, d.numero, d.titre, s.date AS seance, s.instance, d.publication, d.rubrique,
                d.communes, d.date_publication, d.commission, d.delegation, d.direction, d.rapporteur,
@@ -200,9 +238,10 @@ def deliberation(conn, numero: str, debat_max: int = 60) -> dict:
         FROM deliberation d JOIN seance s ON s.id = d.seance_id
         LEFT JOIN deliberation_division dd ON dd.deliberation_id = d.id
         LEFT JOIN classement c ON c.deliberation_id = d.id LEFT JOIN type_acte ta ON ta.id = c.type_acte_id
-        WHERE d.numero = ?""", (numero,)))
+        WHERE d.numero = ? AND d.collectivite_id = ?""", (numero, cid)))
     if d is None:
         raise Introuvable(f"délibération {numero} inconnue")
+    d["collectivite"] = _slug(conn, cid)
     did, sid, section = d.pop("id"), d.pop("seance_id"), d.pop("section_id")
     pv = _pv(conn, sid)
     d["thematiques"] = _rows(conn.execute("""SELECT t.slug, t.libelle, dt.principale FROM deliberation_thematique dt
@@ -235,8 +274,9 @@ def deliberation(conn, numero: str, debat_max: int = 60) -> dict:
         {"orateur": i["orateur"], "elu_id": i["elu_id"], "texte": i["texte"],
          "sources": {"pv": _pv_source(pv, i["page_pv"]), "video": youtube(i["youtube_id"], i["debut_ms"])}}
         for i in debat[:debat_max]]}
-    d["sources"] = {"plateforme": f"{SITE}/#/deliberation/{numero}",
-                    "agora": next((x["url_source"] for x in d["documents"] if x["type"] == "deliberation"), None)}
+    d["sources"] = {"plateforme": lien(d["collectivite"], f"deliberation/{quote(numero, safe='')}"),
+                    "officielle": next((x["url_source"] for x in d["documents"] if x["type"] == "deliberation"), None)}
+    d["sources"]["agora"] = d["sources"]["officielle"]   # ancien nom, gardé pour la compatibilité
     return d
 
 
@@ -261,10 +301,14 @@ def scrutin(conn, scrutin_id: int) -> dict:
 # --- Débats et transcription -------------------------------------------------------------------
 
 def interventions(conn, q: str | None = None, date: str | None = None, elu_id: int | None = None,
-                  depuis: str | None = None, jusqua: str | None = None, limite: int = 20, decalage: int = 0) -> dict:
+                  depuis: str | None = None, jusqua: str | None = None, limite: int = 20, decalage: int = 0,
+                  collectivite: str | None = None) -> dict:
     """Prises de parole des PV (verbatim officiel, avec l'orateur)."""
     limite, decalage = _bornes(limite, decalage)
     where, params, join = ["i.type = 'parole'"], [], ""
+    if elu_id is None or collectivite:    # un élu appartient à une seule collectivité
+        where.append("se.collectivite_id = ?")
+        params.append(_cid(conn, collectivite))
     if fq := fts(q, conn):
         join = "JOIN recherche_intervention f ON f.rowid = i.id"
         where.append("recherche_intervention MATCH ?")
@@ -295,10 +339,10 @@ def interventions(conn, q: str | None = None, date: str | None = None, elu_id: i
 
 
 def transcription(conn, date: str, instance: str = "conseil", debut_s: int = 0, duree_s: int = 600,
-                  q: str | None = None, limite: int = 50) -> dict:
+                  q: str | None = None, limite: int = 50, collectivite: str | None = None) -> dict:
     """Texte horodaté de la vidéo (transcription automatique) : un passage, ou les passages
     qui contiennent `q`."""
-    sid = _seance_id(conn, date, instance)["id"]
+    sid = _seance_id(conn, date, instance, _cid(conn, collectivite))["id"]
     limite = max(1, min(limite, LIMITE_MAX))
     if fq := fts(q, conn):
         res = _rows(conn.execute("""
@@ -329,9 +373,9 @@ def _groupe_a_date(conn, elu_id: int, date: str | None = None) -> dict | None:
 
 
 def elus(conn, q: str | None = None, mandat: str | None = None, groupe_id: int | None = None,
-         limite: int = 50, decalage: int = 0) -> dict:
+         limite: int = 50, decalage: int = 0, collectivite: str | None = None) -> dict:
     limite, decalage = _bornes(limite, decalage)
-    where, params = ["1 = 1"], []
+    where, params = ["e.collectivite_id = ?"], [_cid(conn, collectivite)]
     if q:
         where.append("(e.nom || ' ' || e.prenom LIKE ? OR e.prenom || ' ' || e.nom LIKE ?)")
         params += [f"%{q}%", f"%{q}%"]
@@ -353,7 +397,8 @@ def elus(conn, q: str | None = None, mandat: str | None = None, groupe_id: int |
 
 
 def elu(conn, elu_id: int) -> dict:
-    e = _row(conn.execute("SELECT id, civilite, prenom, nom FROM elu WHERE id = ?", (elu_id,)))
+    e = _row(conn.execute("SELECT e.id, e.civilite, e.prenom, e.nom, c.slug AS collectivite FROM elu e "
+                          "JOIN collectivite c ON c.id = e.collectivite_id WHERE e.id = ?", (elu_id,)))
     if e is None:
         raise Introuvable(f"élu {elu_id} inconnu")
     e["groupes"] = _rows(conn.execute("""
@@ -371,7 +416,7 @@ def elu(conn, elu_id: int) -> dict:
                                    (elu_id,)).fetchall())
     e["rapporteur_de"] = conn.execute("SELECT count(*) FROM deliberation WHERE rapporteur_elu_id = ?",
                                       (elu_id,)).fetchone()[0]
-    e["sources"] = {"plateforme": f"{SITE}/#/elu/{elu_id}"}
+    e["sources"] = {"plateforme": lien(e["collectivite"], f"elu/{elu_id}")}
     return e
 
 
@@ -397,13 +442,14 @@ def votes_elu(conn, elu_id: int, position: str | None = None, depuis: str | None
     return page(total, limite, decalage, res)
 
 
-def groupes(conn, mandat: str | None = None) -> list[dict]:
+def groupes(conn, mandat: str | None = None, collectivite: str | None = None) -> list[dict]:
     res = _rows(conn.execute("""
         SELECT gp.id, gp.nom, m.periode AS mandat, gp.majorite, gp.orientation, gp.famille_politique, gp.statut,
                gp.president, (SELECT count(*) FROM appartenance a WHERE a.groupe_politique_id = gp.id) AS nb_membres,
                (SELECT count(*) FROM appartenance a WHERE a.groupe_politique_id = gp.id AND a.a IS NULL) AS nb_membres_fin
         FROM groupe_politique gp JOIN mandat m ON m.id = gp.mandat_id
-        WHERE ? IS NULL OR m.periode = ? ORDER BY m.installation DESC, nb_membres DESC""", (mandat, mandat)))
+        WHERE m.collectivite_id = ? AND (? IS NULL OR m.periode = ?) ORDER BY m.installation DESC, nb_membres DESC""",
+                             (_cid(conn, collectivite), mandat, mandat)))
     return res
 
 
@@ -422,9 +468,9 @@ def groupe(conn, groupe_id: int) -> dict:
     return g
 
 
-def mandats(conn) -> list[dict]:
+def mandats(conn, collectivite: str | None = None) -> list[dict]:
     return _rows(conn.execute("SELECT periode, installation, fin, president, parti_president, majorite FROM mandat "
-                              "ORDER BY installation"))
+                              "WHERE collectivite_id = ? ORDER BY installation", (_cid(conn, collectivite),)))
 
 
 # --- Référentiels, moments, recherche ----------------------------------------------------------
@@ -438,11 +484,12 @@ def thematiques(conn) -> dict:
 
 
 def moments(conn, type_: str = "cles", date: str | None = None, instance: str = "conseil",
-            depuis: str | None = None, jusqua: str | None = None, limite: int = 50, decalage: int = 0) -> dict:
+            depuis: str | None = None, jusqua: str | None = None, limite: int = 50, decalage: int = 0,
+            collectivite: str | None = None) -> dict:
     """Moments clés (décisions à impact : budget, presse, enjeu démocratique) ou moments
     « crousti » (échanges vifs, réactions de la salle, mises en cause)."""
     limite, decalage = _bornes(limite, decalage)
-    where, params = ["se.instance = ?"], [instance]
+    where, params = ["se.instance = ?", "se.collectivite_id = ?"], [instance, _cid(conn, collectivite)]
     for cond, value in (("se.date = ?", date), ("se.date >= ?", depuis), ("se.date <= ?", jusqua)):
         if value:
             where.append(cond)
@@ -465,31 +512,37 @@ def moments(conn, type_: str = "cles", date: str | None = None, instance: str = 
     return page(total, limite, decalage, res)
 
 
-def recherche(conn, q: str, limite: int = 10) -> dict:
+def recherche(conn, q: str, limite: int = 10, collectivite: str | None = None) -> dict:
     """Recherche plein texte dans les trois sources : délibérations, débats du PV, vidéos."""
     limite = max(1, min(limite, 50))
     if not fts(q):
         return {"q": q, "deliberations": [], "debats": [], "videos": []}
     return {"q": q,
-            "deliberations": deliberations(conn, q=q, limite=limite)["resultats"],
-            "debats": interventions(conn, q=q, limite=limite)["resultats"],
+            "deliberations": deliberations(conn, q=q, limite=limite, collectivite=collectivite)["resultats"],
+            "debats": interventions(conn, q=q, limite=limite, collectivite=collectivite)["resultats"],
             "videos": _rows(conn.execute("""
                 SELECT se.date AS seance, v.youtube_id, st.debut_ms, snippet(recherche_sous_titre, 0, '«', '»', ' … ', 20) AS extrait
                 FROM recherche_sous_titre f JOIN sous_titre st ON st.id = f.rowid JOIN video v ON v.id = st.video_id
-                JOIN seance se ON se.id = v.seance_id WHERE recherche_sous_titre MATCH ?
-                ORDER BY bm25(recherche_sous_titre) LIMIT ?""", (fts(q, conn), limite)))}
+                JOIN seance se ON se.id = v.seance_id WHERE recherche_sous_titre MATCH ? AND se.collectivite_id = ?
+                ORDER BY bm25(recherche_sous_titre) LIMIT ?""", (fts(q, conn), _cid(conn, collectivite), limite)))}
 
 
-def statistiques(conn) -> dict:
-    one = lambda sql: conn.execute(sql).fetchone()[0]  # noqa: E731
+def statistiques(conn, collectivite: str | None = None) -> dict:
+    cid = _cid(conn, collectivite)
+    one = lambda sql: conn.execute(sql, (cid,)).fetchone()[0]  # noqa: E731
     return {
-        "seances": one("SELECT count(*) FROM seance"),
-        "periode": list(conn.execute("SELECT min(date), max(date) FROM seance").fetchone()),
-        "deliberations": one("SELECT count(*) FROM deliberation"),
-        "prises_de_parole": one("SELECT count(*) FROM intervention WHERE type = 'parole'"),
-        "scrutins": one("SELECT count(*) FROM scrutin"),
-        "votes_nominatifs": one("SELECT count(*) FROM vote"),
-        "elus": one("SELECT count(*) FROM elu"),
-        "heures_de_video": round(one("SELECT coalesce(sum(duree_s), 0) FROM video") / 3600),
-        "mandats": mandats(conn),
+        "collectivite": conn.execute("SELECT nom FROM collectivite WHERE id = ?", (cid,)).fetchone()[0],
+        "seances": one("SELECT count(*) FROM seance WHERE collectivite_id = ?"),
+        "periode": list(conn.execute("SELECT min(date), max(date) FROM seance WHERE collectivite_id = ?",
+                                     (cid,)).fetchone()),
+        "deliberations": one("SELECT count(*) FROM deliberation WHERE collectivite_id = ?"),
+        "prises_de_parole": one("SELECT count(*) FROM intervention i JOIN section x ON x.id = i.section_id "
+                                "JOIN seance s ON s.id = x.seance_id WHERE i.type = 'parole' AND s.collectivite_id = ?"),
+        "scrutins": one("SELECT count(*) FROM scrutin x JOIN seance s ON s.id = x.seance_id WHERE s.collectivite_id = ?"),
+        "votes_nominatifs": one("SELECT count(*) FROM vote v JOIN scrutin x ON x.id = v.scrutin_id "
+                                "JOIN seance s ON s.id = x.seance_id WHERE s.collectivite_id = ?"),
+        "elus": one("SELECT count(*) FROM elu WHERE collectivite_id = ?"),
+        "heures_de_video": round(one("SELECT coalesce(sum(v.duree_s), 0) FROM video v JOIN seance s ON s.id = v.seance_id "
+                                     "WHERE s.collectivite_id = ?") / 3600),
+        "mandats": mandats(conn, collectivite),
     }

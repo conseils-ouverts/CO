@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 
 from traitement.etapes import etape_06_chapitrage as chapitrage
 
-from .base import connexion, fichier_url, row, rows
+from .base import collectivite, connexion, fichier_url, row, rows
 
 router = APIRouter(prefix="/api/seances", tags=["séances"])
 
@@ -16,7 +16,8 @@ NIVEAUX = {1: "ordre du jour et vidéo", 2: "délibérations et compte-rendu", 3
 
 def _seance(conn: sqlite3.Connection, seance_id: int) -> dict:
     s = row(conn.execute("""
-        SELECT s.*, n.niveau FROM seance s JOIN seance_niveau n ON n.seance_id = s.id WHERE s.id = ?""",
+        SELECT s.*, n.niveau, c.slug AS collectivite FROM seance s JOIN seance_niveau n ON n.seance_id = s.id
+        JOIN collectivite c ON c.id = s.collectivite_id WHERE s.id = ?""",
                          (seance_id,)))
     if s is None:
         raise HTTPException(404, "séance inconnue")
@@ -25,7 +26,7 @@ def _seance(conn: sqlite3.Connection, seance_id: int) -> dict:
 
 
 @router.get("")
-def liste(conn: sqlite3.Connection = Depends(connexion)) -> list[dict]:
+def liste(cid: int = Depends(collectivite), conn: sqlite3.Connection = Depends(connexion)) -> list[dict]:
     return rows(conn.execute("""
         SELECT s.id, s.instance, s.date, s.titre, n.niveau,
                (SELECT COUNT(*) FROM deliberation d WHERE d.seance_id = s.id) AS nb_deliberations,
@@ -34,7 +35,7 @@ def liste(conn: sqlite3.Connection = Depends(connexion)) -> list[dict]:
                (SELECT COUNT(*) FROM moment_cle mc WHERE mc.seance_id = s.id) AS nb_moments_cles,
                (SELECT COUNT(*) FROM scrutin sc WHERE sc.seance_id = s.id) AS nb_scrutins
         FROM seance s JOIN seance_niveau n ON n.seance_id = s.id
-        ORDER BY s.date DESC"""))
+        WHERE s.collectivite_id = ? ORDER BY s.date DESC""", (cid,)))
 
 
 @router.get("/{seance_id}")

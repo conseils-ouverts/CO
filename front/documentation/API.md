@@ -1,8 +1,10 @@
 # API publique — Conseils ouverts
 
-Les données du **Conseil de la Métropole de Lyon** depuis avril 2020, en lecture seule, sans clé
-et sans inscription : séances, délibérations, débats (procès-verbaux), votes, élus et groupes
-politiques, texte des vidéos.
+Les données des conseils de **huit collectivités**, en lecture seule, sans clé et sans
+inscription : séances, délibérations, débats (procès-verbaux), votes, élus et groupes politiques,
+texte des vidéos. La **Métropole de Lyon** est couverte depuis avril 2020 ; la Ville de Lyon, la
+Métropole européenne de Lille, la Ville de Lille, Nantes Métropole, la Ville de Nantes, Toulouse
+Métropole et la Ville de Toulouse depuis le début du mandat 2026-2032.
 
 - Adresse : `https://conseils-ouverts.org/api/v1`
 - Référence interactive (essayer chaque requête) : [/api/v1/docs](/api/v1/docs) · schéma OpenAPI : [/api/v1/openapi.json](/api/v1/openapi.json)
@@ -15,7 +17,7 @@ politiques, texte des vidéos.
 
 | Donnée | Source | Depuis |
 |---|---|---|
-| Séances, ordre du jour, délibérations (texte, commission, rapporteur, résultat) | portail Agora de la Métropole | 2020 |
+| Séances, ordre du jour, délibérations (texte, commission, rapporteur, résultat) | portail des actes de chaque collectivité (Agora pour la Métropole de Lyon) | 2020 |
 | Débats : chaque prise de parole, avec l'orateur | procès-verbal officiel (PV) | 2020 |
 | Votes par groupe politique | annexe des votes du PV | juin 2020 |
 | Votes nominatifs (chaque élu, procurations) | annexe des votes du PV | 2024 |
@@ -31,9 +33,22 @@ encore).
 
 ## Conventions
 
+**Collectivité.** Chaque requête accepte le paramètre `collectivite`, le slug donné par
+`/collectivites` (`metropole-lyon`, `ville-lyon`, `metropole-lille`, `ville-lille`,
+`metropole-nantes`, `ville-nantes`, `metropole-toulouse`, `ville-toulouse`). Sans lui, la
+Métropole de Lyon : les requêtes écrites avant l'ouverture aux autres collectivités ne changent
+pas. Dates de séance et numéros de délibération sont propres à chaque collectivité :
+`/deliberations/D_26_0772?collectivite=ville-lyon`. Un élu, un groupe ou un scrutin désigné par
+son identifiant n'en a pas besoin.
+
+Ce qui est publié varie d'une collectivité à l'autre : la Métropole de Lyon a les débats du PV et
+les votes nominatifs ; pour les autres, les délibérations, les documents officiels et, quand la
+vidéo a des sous-titres, son texte horodaté.
+
 **Sources.** Chaque objet a un champ `sources` avec les liens à citer : `pv` (PDF officiel du
-procès-verbal à la page concernée), `video` (YouTube, à l'instant exact), `agora` (page ou PDF du
-portail de la Métropole), `plateforme` (page de conseils-ouverts.org).
+procès-verbal à la page concernée), `video` (YouTube, à l'instant exact), `officielle` (page ou
+PDF du site de la collectivité ; `agora`, son ancien nom, reste servi), `plateforme` (page de
+conseils-ouverts.org).
 
 **Séances.** Une séance est désignée par sa date : `/seances/2025-12-15`. Paramètre `instance`
 (`conseil` par défaut, ou `commission_permanente`).
@@ -130,7 +145,7 @@ for d in r.json()["resultats"]:
 
 ## Réutilisation
 
-Les documents d'origine sont publics (portail Agora, chaîne YouTube de la Métropole). Merci de
+Les documents d'origine sont publics (portails des actes et chaînes YouTube des collectivités). Merci de
 **citer la source** de chaque information (champ `sources`) et de mentionner conseils-ouverts.org.
 Pour récupérer une grande partie de la base, paginer (`limite=200`) en respectant la limite de
 débit : une pause d'une seconde entre deux requêtes suffit.
