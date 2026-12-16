@@ -23,7 +23,7 @@ const dateFr = iso => iso ? new Date(iso + "T12:00").toLocaleDateString("fr-FR",
 const NIVEAUX = {
   1: ["Ordre du jour et vidéo", "Les délibérations et le compte-rendu ne sont pas encore publiés : rapports de l'ordre du jour et vidéo seulement."],
   2: ["Délibérations publiées", "Le procès-verbal n'est pas encore publié : pas encore de débats détaillés ni de votes nominatifs ; chapitres, moments clés et moments crousti provisoires d'après la transcription."],
-  3: ["Procès-verbal", "Toutes les sources sont publiées : débats, votes (par élu à partir de 2024, par groupe avant), chapitres exacts."],
+  3: ["Procès-verbal", "Toutes les sources sont publiées : débats avec le nom de chaque orateur, chapitres exacts, et les votes quand le procès-verbal les détaille (à la Métropole de Lyon : par élu à partir de 2024, par groupe avant)."],
 };
 const POSITIONS = { pour: "Pour", contre: "Contre", abstention: "Abstention", ne_prend_pas_part: "Ne prend pas part", non_votant: "Non votant" };
 const DIVISION = { consensuel: "Consensuel", majorite_nette: "Majorité nette", clive: "Clivé" };

@@ -48,6 +48,13 @@ def trouver_seance(ctx: Contexte, s) -> adaptateurs.SeanceSource:
     return ref
 
 
+def _attente(path: Path) -> bool:
+    """Document d'une page qui annonce que le vrai document n'est pas encore en ligne."""
+    import pymupdf
+    with pymupdf.open(path) as doc:
+        return doc.page_count <= 1 and "pas encore disponible" in doc[0].get_text().lower()
+
+
 def sources(ctx: Contexte) -> str:
     c = ctx.collectivite
     dest = ctx.dossier
@@ -72,6 +79,11 @@ def sources(ctx: Contexte) -> str:
         if path.read_bytes()[:4] != b"%PDF":
             log.warning("Pas un PDF, ignoré : %s", url)
             path.unlink()
+            return False
+        if kind == "pv" and _attente(path):     # Nantes : page « pas encore disponible » à la place du PV
+            log.info("PV pas encore publié (page d'attente) : %s", url)
+            path.unlink()
+            documents.pop(path.relative_to(dest).as_posix(), None)
             return False
         documents[path.relative_to(dest).as_posix()] = {
             "type": kind, "numero": numero, "titre": titre, "url": url,
