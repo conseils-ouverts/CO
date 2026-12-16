@@ -76,6 +76,10 @@ class Point:
         return sum(p.type == "parole" for p in self.prises)
 
 
+PRESENCES = re.compile(r"(Présents?|Absents?|Excusés?|Pouvoirs?|Secrétaire de séance)\s*:")
+SOMMAIRE = re.compile(r"(\.\s?){5,}|…{3,}|_{5,}")
+
+
 def _lignes(pdf) -> list[tuple[int, str]]:
     """Lignes du PV (page, texte), sans les en-têtes et pieds de page répétés."""
     doc = pymupdf.open(pdf)
@@ -148,6 +152,8 @@ def lire(pdf, delibs: dict[str, str]) -> list[Point]:
     points = [Point("Ouverture de la séance", 1)]
     courante: Prise | None = None
     for page, l in lignes:
+        if SOMMAIRE.search(l):      # ligne de sommaire à points de conduite
+            continue
         numero = None
         if par_numero:
             # Un numéro seul sur sa ligne est une entrée du sommaire, pas un point de l'ordre du jour.
@@ -190,7 +196,10 @@ def lire(pdf, delibs: dict[str, str]) -> list[Point]:
             p.texte = re.sub(r"(\w)- (\w)", r"\1\2", re.sub(r"\s+", " ", p.texte)).strip()
             if p.type == "parole" and p.texte.startswith("«") and p.texte.endswith("»"):
                 p.texte = p.texte[1:-1].strip()
-        pt.prises = [p for p in pt.prises if p.texte]
+        pt.prises = [p for p in pt.prises if p.texte and not (p.type == "recit" and PRESENCES.match(p.texte))]
+    # Avant la première prise de parole : couverture, liste des présents, sommaire.
+    debut = next((i for i, p in enumerate(points[0].prises) if p.type == "parole"), len(points[0].prises))
+    points[0].prises = points[0].prises[debut:]
     if len(points) == 1:
         points[0].titre = "Débats de la séance"      # aucun point de l'ordre du jour reconnu
     return [pt for pt in points if pt.paroles]

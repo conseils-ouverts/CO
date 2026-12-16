@@ -351,7 +351,7 @@ const Accueil = {
       <div v-for="x in res[t]" class="r">
         <template v-if="t === 'deliberations'">
           <div class="r-source">Délibération n° {{ x.numero }} · séance du {{ dateFr(x.date) }}
-            <span v-if="x.thematique_libelle"> · {{ x.thematique_libelle }}</span><span v-if="x.statut"> · {{ STATUTS[x.statut] }}</span></div>
+            <span v-if="x.thematique_libelle"> · {{ lib(x.thematique_libelle) }}</span><span v-if="x.statut"> · {{ STATUTS[x.statut] }}</span></div>
           <a class="r-titre" :href="L('/deliberation/') + encodeURIComponent(x.numero)">{{ x.titre }}</a>
         </template>
         <template v-else-if="t === 'debats'">
@@ -438,7 +438,8 @@ const Seance = {
     // Sous-titres YouTube : fragments de quelques mots, regroupés par paragraphes d'environ 30 s.
     const lignes = computed(() => {
       if (!texte.value) return [];
-      const l = texte.value.lignes.filter(x => x.video_id === videoId.value);
+      // Sans vidéo, le verbatim du PV en entier (sans instants).
+      const l = s.value?.videos.length ? texte.value.lignes.filter(x => x.video_id === videoId.value) : texte.value.lignes;
       if (texte.value.source === "pv") return l;
       const blocs = [];
       for (const x of l) {
@@ -599,7 +600,7 @@ const Seance = {
               <a :href="L('/deliberation/') + encodeURIComponent(d.numero)">{{ d.numero }}</a> · {{ d.titre }}
               <div class="petit doux">
                 <span v-if="d.publication==='ordre_du_jour'" class="pastille neutre">À l'ordre du jour</span>
-                <span v-if="d.thematique_libelle" class="pastille">{{ d.thematique_libelle }}</span>
+                <span v-if="d.thematique_libelle" class="pastille">{{ lib(d.thematique_libelle) }}</span>
                 <span v-else-if="d.rubrique">{{ d.rubrique }}</span>
                 <span v-if="d.statut"> · {{ STATUTS[d.statut] }}</span>
                 <span v-if="d.division_libelle" :class="['division', d.division_libelle]"> · {{ DIVISION[d.division_libelle] }}</span>
@@ -621,14 +622,15 @@ const Seance = {
           <label class="petit doux"><input type="checkbox" v-model="suivre"> suivre la vidéo</label>
         </div>
         <p class="doux petit" v-if="texte">
-          <template v-if="texte.source==='pv'">Verbatim du procès-verbal, placé dans la vidéo.</template>
+          <template v-if="texte.source==='pv' && !s.videos.length">Verbatim du procès-verbal (pas de vidéo pour cette séance).</template>
+          <template v-else-if="texte.source==='pv'">Verbatim du procès-verbal, placé dans la vidéo.</template>
           <template v-else-if="texte.source==='youtube'">Sous-titres automatiques de YouTube (reconnaissance vocale, sans nom d'orateur).</template>
           <template v-else-if="texte.source && texte.source.startsWith('whisper')">Transcription automatique (Whisper), sans nom d'orateur.</template>
           <template v-else>Pas encore de transcription pour cette vidéo.</template>
         </p>
         <div class="defile transcription">
           <div v-for="(l, i) in lignes" :id="'ligne-' + i" :class="['ligne', {actif: i===actif}]">
-            <button class="temps" @click="aller(l.debut_ms)">{{ temps(l.debut_ms) }}</button>
+            <button v-if="l.debut_ms != null" class="temps" @click="aller(l.debut_ms)">{{ temps(l.debut_ms) }}</button>
             <span v-if="l.type==='didascalie'" class="didascalie">{{ l.texte }}</span>
             <template v-else>
               <span v-if="l.orateur" class="orateur"><a v-if="l.elu_id" :href="L('/elu/') + l.elu_id">{{ l.orateur }}</a><template v-else>{{ l.orateur }}</template>
@@ -668,8 +670,8 @@ const Deliberation = {
     <div style="display:flex;gap:.4rem;flex-wrap:wrap">
       <span v-if="d.publication==='ordre_du_jour'" class="pastille neutre">À l'ordre du jour (pas encore publiée)</span>
       <span v-if="d.statut" class="pastille neutre">{{ STATUTS[d.statut] }}</span>
-      <span v-for="t in d.thematiques" :class="['pastille', {neutre: !t.principale}]">{{ t.libelle }}</span>
-      <span v-if="d.type_acte_libelle" class="pastille neutre">{{ d.type_acte_libelle }}</span>
+      <span v-for="t in d.thematiques" :class="['pastille', {neutre: !t.principale}]">{{ lib(t.libelle) }}</span>
+      <span v-if="d.type_acte_libelle" class="pastille neutre">{{ lib(d.type_acte_libelle) }}</span>
     </div>
     <div class="grille fiche" style="margin-top:1rem">
       <div class="carte">
@@ -768,9 +770,9 @@ const Deliberations = {
     <form class="filtres" @submit.prevent="lancer">
       <input v-model="f.q" placeholder="Mot-clé (ex. vélo, logement social…)" aria-label="Mot-clé">
       <select v-model="f.thematique" aria-label="Thématique"><option value="">Toutes les thématiques</option>
-        <option v-for="t in refs?.thematiques" :value="t.slug">{{ t.libelle }} ({{ t.nb }})</option></select>
+        <option v-for="t in refs?.thematiques" :value="t.slug">{{ lib(t.libelle) }} ({{ t.nb }})</option></select>
       <select v-model="f.type_acte" aria-label="Type d'acte"><option value="">Tous les types d'acte</option>
-        <option v-for="t in refs?.types_acte" :value="t.slug">{{ t.libelle }}</option></select>
+        <option v-for="t in refs?.types_acte" :value="t.slug">{{ lib(t.libelle) }}</option></select>
       <select v-model="f.division" aria-label="Division"><option value="">Toute division</option>
         <option value="clive">Clivé</option><option value="majorite_nette">Majorité nette</option><option value="consensuel">Consensuel</option></select>
       <select v-model="f.seance_id" aria-label="Séance"><option value="">Toutes les séances</option>
@@ -782,7 +784,7 @@ const Deliberations = {
     <div v-for="d in res?.resultats" class="resultat">
       <a :href="L('/deliberation/') + encodeURIComponent(d.numero)">{{ d.numero }}</a> · {{ d.titre }}
       <div class="petit doux">{{ d.seance }}
-        <span v-if="d.thematique_libelle" class="pastille">{{ d.thematique_libelle }}</span>
+        <span v-if="d.thematique_libelle" class="pastille">{{ lib(d.thematique_libelle) }}</span>
         <span v-if="d.statut"> · {{ STATUTS[d.statut] }}</span>
         <span v-if="d.division_libelle" :class="['division', d.division_libelle]"> · {{ DIVISION[d.division_libelle] }}</span></div>
       <div v-if="d.extrait" class="extrait" v-html="surligner(d.extrait)"></div>
@@ -846,5 +848,7 @@ const app = createApp({
       <a href="/mentions-legales.html">Mentions légales</a>.</footer>`,
 });
 app.config.globalProperties.L = L;
+// Référentiel commun (thèmes, types d'acte) écrit pour la Métropole : « la Ville » pour une ville.
+app.config.globalProperties.lib = l => l && courante.value.nature === "ville" ? l.replace(/\bla Métropole\b/g, "la Ville") : l;
 Object.defineProperty(app.config.globalProperties, "$c", { get: () => courante.value });
 app.mount("#app");

@@ -116,16 +116,19 @@ def transcription(seance_id: int, video_id: int | None = None,
     has_pv = conn.execute("""SELECT 1 FROM intervention_video iv JOIN intervention i ON i.id = iv.intervention_id
                              JOIN section s ON s.id = i.section_id WHERE s.seance_id = ? LIMIT 1""",
                           (seance_id,)).fetchone()
-    if source == "pv" or (source == "auto" and has_pv):
-        lignes = rows(conn.execute("""
+    # Séance sans vidéo (Ville de Nantes, Ville de Lille) mais avec PV : le verbatim seul, sans instants.
+    sans_video = not conn.execute("SELECT 1 FROM video WHERE seance_id = ?", (seance_id,)).fetchone()
+    pv_seul = sans_video and conn.execute("SELECT 1 FROM section WHERE seance_id = ?", (seance_id,)).fetchone()
+    if source == "pv" or (source == "auto" and (has_pv or pv_seul)):
+        lignes = rows(conn.execute(f"""
             SELECT iv.video_id, iv.debut_ms, iv.fin_ms, i.type, i.orateur, i.texte, i.page_pv, i.elu_id,
                    e.prenom || ' ' || e.nom AS elu, g.nom AS groupe, s.titre AS section
             FROM intervention i JOIN section s ON s.id = i.section_id
-            JOIN intervention_video iv ON iv.intervention_id = i.id
+            {"LEFT " if pv_seul else ""}JOIN intervention_video iv ON iv.intervention_id = i.id
             LEFT JOIN elu e ON e.id = i.elu_id
             LEFT JOIN presence p ON p.elu_id = i.elu_id AND p.seance_id = s.seance_id
             LEFT JOIN groupe g ON g.id = p.groupe_id
-            WHERE s.seance_id = ? AND (? IS NULL OR iv.video_id = ?) ORDER BY iv.video_id, iv.debut_ms, i.ordre""",
+            WHERE s.seance_id = ? AND (? IS NULL OR iv.video_id = ?) ORDER BY iv.video_id, iv.debut_ms, i.ordre""",  # noqa: S608
                                 (seance_id, video_id, video_id)))
         return {"source": "pv", "lignes": lignes}
     lignes = rows(conn.execute("""
