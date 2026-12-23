@@ -10,4 +10,4 @@ pymupdf
 fastapi
 uvicorn[standard]
 # Serveur MCP (api/mcp_serveur.py) : API v2 du SDK (MCPServer).
-mcp>=2.3,<3
+mcp>=2.4.0,<3
