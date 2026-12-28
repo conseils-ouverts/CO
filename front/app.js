@@ -610,8 +610,8 @@ const Seance = {
         </div>
         <div v-if="onglet==='documents'">
           <ul class="liste">
-            <li v-for="d in s.documents"><a :href="d.url" target="_blank">{{ d.titre }}</a>
-              <span class="doux petit"> · {{ d.nb_pages }} pages · <a :href="d.url_source" target="_blank" rel="noopener">source officielle</a></span></li>
+            <li v-for="d in s.documents"><a :href="d.url" target="_blank" rel="noopener">{{ d.titre }}</a>
+              <span class="doux petit"> · {{ d.nb_pages }} pages · sur le site de la collectivité</span></li>
           </ul>
           <p v-if="!s.documents.length" class="doux">Aucun document général publié pour l'instant.</p>
         </div>
@@ -702,8 +702,8 @@ const Deliberation = {
           <p class="petit">Presse locale : {{ d.articles.length }} article(s) repéré(s) automatiquement d'après leur titre<span v-if="d.impact.debat_presse">, dont au moins un fait état d'un débat</span>.</p>
         </template>
         <h3>Documents</h3>
-        <ul class="liste"><li v-for="doc in d.documents"><a :href="doc.url" target="_blank">{{ doc.titre }}</a>
-          <span class="doux petit"> · <a :href="doc.url_source" target="_blank" rel="noopener">source officielle</a></span></li></ul>
+        <ul class="liste"><li v-for="doc in d.documents"><a :href="doc.url" target="_blank" rel="noopener">{{ doc.titre }}</a>
+          <span class="doux petit"><span v-if="doc.nb_pages"> · {{ doc.nb_pages }} pages</span> · sur le site de la collectivité</span></li></ul>
         <p v-if="!d.documents.length && d.url_source"><a :href="d.url_source" target="_blank" rel="noopener">La délibération
           sur le site de la collectivité</a></p>
         <p v-else-if="!d.documents.length" class="doux">Pas encore publiés.</p>

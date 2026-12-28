@@ -71,7 +71,8 @@ def main() -> int:
                        help="1 · sources : ne télécharge pas la vidéo (métadonnées et sous-titres seulement)")
         g.add_argument("--video", action="append", metavar="ID",
                        help="1 · sources : identifiant YouTube à utiliser (répétable) au lieu de la recherche")
-        g.add_argument("--force", action="store_true", help="1 · sources : retélécharge les fichiers présents")
+        g.add_argument("--force", action="store_true", help="1 · sources : retélécharge les fichiers présents ; "
+                       "2, 3 : retélécharge les PDF supprimés après traitement pour les relire")
         g.add_argument("--transcrire", action="store_true",
                        help="4 · transcription : transcrit la vidéo avec Whisper si elle n'a pas de "
                             "sous-titres YouTube (long : ≈ 1 h 20 par séance sur le serveur)")
@@ -80,6 +81,8 @@ def main() -> int:
         g.add_argument("--fichier", type=Path, help="5 · classement : CSV à importer "
                                                      "(défaut : classements/<instance>_<date>.csv)")
         g.add_argument("--source", default="manuel", help="5 · classement : origine enregistrée en base")
+        g.add_argument("--garder-pdf", action="store_true",
+                       help="11 · nettoyage : garde les PDF lus (mise au point d'une lecture de PDF)")
 
     def portee(p: argparse.ArgumentParser) -> None:
         p.add_argument("--depuis", default="1", metavar="ETAPE", help="première étape (numéro ou nom)")
@@ -153,7 +156,8 @@ def main() -> int:
     if args.commande in ("niveau", "tout", "etape"):
         options = {"sans_video": args.sans_video, "video_ids": args.video, "force": args.force,
                    "transcrire": args.transcrire, "fichier_classement": args.fichier,
-                   "source_classement": args.source, "sans_presse": args.sans_presse}
+                   "source_classement": args.source, "sans_presse": args.sans_presse,
+                   "garder_pdf": args.garder_pdf}
         niveau = args.niveau if args.commande in ("niveau", "etape") else 3
     ctx = flux.Contexte(settings, args.instance, args.date, options, niveau=niveau,
                         collectivite=collectivites.par_slug(args.collectivite))

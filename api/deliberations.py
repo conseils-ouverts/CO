@@ -6,7 +6,7 @@ import sqlite3
 from fastapi import APIRouter, Depends, HTTPException, Query
 
 from . import moteur
-from .base import collectivite, connexion, fichier_url, row, rows
+from .base import collectivite, connexion, row, rows, source_url
 
 router = APIRouter(prefix="/api/deliberations", tags=["délibérations"])
 
@@ -86,10 +86,10 @@ def detail(numero: str, cid: int = Depends(collectivite), conn: sqlite3.Connecti
         SELECT t.slug, t.libelle, dt.principale FROM deliberation_thematique dt JOIN thematique t ON t.id = dt.thematique_id
         WHERE dt.deliberation_id = ? ORDER BY dt.principale DESC, t.ordre""", (did,)))
     d["documents"] = rows(conn.execute(
-        "SELECT id, type, titre, fichier, url_source, nb_pages FROM document WHERE deliberation_id = ? ORDER BY type DESC",
+        "SELECT id, type, titre, url_source, nb_pages FROM document WHERE deliberation_id = ? ORDER BY type DESC",
         (did,)))
-    for doc in d["documents"]:
-        doc["url"] = fichier_url(doc.pop("fichier"))
+    for doc in d["documents"]:      # PDF supprimés une fois lus : lien vers la source
+        doc["url"] = doc["url_source"] = source_url(doc["url_source"])
 
     # Débat : prises de parole de la section du PV, placées dans la vidéo.
     d["debat"] = rows(conn.execute("""

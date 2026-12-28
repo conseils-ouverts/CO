@@ -4,6 +4,7 @@ import os
 import sqlite3
 from collections.abc import Iterator
 from pathlib import Path
+from urllib.parse import quote
 
 from fastapi import Depends, HTTPException, Query
 
@@ -55,3 +56,9 @@ def row(cursor) -> dict | None:
 def fichier_url(chemin: str | None) -> str | None:
     """Chemin relatif au dossier de données → URL servie par l'API."""
     return f"/fichiers/{chemin}" if chemin else None
+
+
+def source_url(url: str | None) -> str | None:
+    """Adresse d'un document sur le site de la collectivité, encodée comme le ferait un navigateur
+    (espaces, « n° », « Procès-verbal » dans celles de la Ville de Lyon)."""
+    return quote(url, safe=":/?#[]@!$&'()*+,;=%~") if url else None

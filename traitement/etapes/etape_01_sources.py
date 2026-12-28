@@ -15,6 +15,8 @@ Sorties (donnees/seances/<instance>/<date>/) :
     compte_rendu.pdf          (niveau 2), pv.pdf (niveau 3)
     video/                    <id>.mp4, <id>.info.json, <id>.fr-orig.json3 (sous-titres YouTube)
 
+Les PDF ne restent que le temps du traitement : l'étape 11 les supprime une fois lus.
+
 Les vidéos retenues à la première exécution (recherche sur la chaîne, ou option --video) sont
 gardées aux suivantes ; --video en impose d'autres. Si l'index d'Agora omet la séance, les
 adresses relevées lors d'une exécution précédente sont reprises.
@@ -22,8 +24,9 @@ adresses relevées lors d'une exécution précédente sont reprises.
 La vidéo enregistrée en direct par la veille est prioritaire : elle est déplacée de
 donnees/enregistrements/ vers le dossier de la séance, sans nouveau téléchargement. Si
 YouTube a retiré ou rendu privée la vidéo, les enregistrements du jour la remplacent. Les
-fichiers déjà présents ne sont pas retéléchargés (option --force). Les gros PDF (les PV
-surtout) sont allégés sans perte dès leur téléchargement (outils/pdf.py, alleger).
+fichiers déjà présents ne sont pas retéléchargés (option --force), ni les PDF déjà lus puis
+supprimés par l'étape 11 (outils/documents.py). Les gros PDF (les PV surtout) sont allégés sans
+perte dès leur téléchargement (outils/pdf.py, alleger).
 """
 
 import json
@@ -70,6 +73,10 @@ def executer(ctx: Contexte) -> str:
     page_url = ref.url or agora.seance_url(ctx.instance, ctx.date)
 
     def fetch(kind: str, url: str, path: Path, titre: str, numero: str | None = None) -> None:
+        connu = documents.get(path.relative_to(dest).as_posix())
+        if connu and connu.get("supprime_le") and not path.exists() and not force:
+            connu.update(url=url, titre=titre)      # déjà lu puis supprimé (étape 11)
+            return
         if reseau.download(s, url, path, force) and (gain := alleger(path)):
             log.info("%s allégé sans perte : %.0f Mo → %.0f Mo", path.name, gain[0] / 2**20, gain[1] / 2**20)
         documents[path.relative_to(dest).as_posix()] = {
@@ -81,7 +88,7 @@ def executer(ctx: Contexte) -> str:
     bilan = []
     if ref.url_odj:
         fetch("ordre_du_jour", ref.url_odj, dest / "ordre_du_jour.pdf", f"Ordre du jour — {ref.titre}")
-    if (dest / "ordre_du_jour.pdf").exists():
+    if "ordre_du_jour.pdf" in documents:
         bilan.append("ordre du jour")
 
     n_delibs = 0

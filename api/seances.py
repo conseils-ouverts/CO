@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 
 from traitement.etapes import etape_06_chapitrage as chapitrage
 
-from .base import collectivite, connexion, fichier_url, row, rows
+from .base import collectivite, connexion, fichier_url, row, rows, source_url
 
 router = APIRouter(prefix="/api/seances", tags=["séances"])
 
@@ -88,10 +88,10 @@ def detail(seance_id: int, conn: sqlite3.Connection = Depends(connexion)) -> dic
         WHERE d.seance_id = ? ORDER BY d.numero""", (seance_id,)))
 
     documents = rows(conn.execute("""
-        SELECT id, type, titre, fichier, url_source, nb_pages FROM document
+        SELECT id, type, titre, url_source, nb_pages FROM document
         WHERE seance_id = ? AND type IN ('ordre_du_jour', 'compte_rendu', 'pv') ORDER BY type""", (seance_id,)))
-    for d in documents:
-        d["url"] = fichier_url(d.pop("fichier"))
+    for d in documents:             # PDF supprimés une fois lus : lien vers la source
+        d["url"] = d["url_source"] = source_url(d["url_source"])
 
     resume = row(conn.execute("SELECT texte, source, modele, cree_le FROM resume WHERE seance_id = ?", (seance_id,)))
     if resume:

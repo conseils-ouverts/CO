@@ -7,12 +7,14 @@
 from contextlib import asynccontextmanager
 from pathlib import Path
 
+import sqlite3
+
 from fastapi import FastAPI, HTTPException
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 
 from . import collectivites, deliberations, elus, mcp_serveur, recherche, referentiels, seances, swagger, v1
-from .base import DATA_DIR
+from .base import DATA_DIR, DB_PATH, source_url
 from .limite import LimiteDebit
 
 FRONT = Path(__file__).resolve().parent.parent / "front"
@@ -38,15 +40,25 @@ app.mount("/api/v1", v1.app)
 app.mount("/mcp", mcp_app)
 
 
-@app.get("/fichiers/{chemin:path}", include_in_schema=False)
-def fichier(chemin: str) -> FileResponse:
+@app.get("/fichiers/{chemin:path}", include_in_schema=False, response_model=None)
+def fichier(chemin: str) -> FileResponse | RedirectResponse:
     """Vidéos et PDF des séances. FileResponse gère les requêtes partielles (Range) : le
-    lecteur vidéo peut se déplacer dans une vidéo de plusieurs heures."""
+    lecteur vidéo peut se déplacer dans une vidéo de plusieurs heures. Un PDF supprimé une fois
+    lu (étape 11) : redirection vers le document sur le site de la collectivité."""
     path = (DATA_DIR / chemin).resolve()
-    if (not path.is_relative_to(DATA_DIR / "seances") or path.suffix not in EXTENSIONS
-            or not path.is_file()):
+    if not path.is_relative_to(DATA_DIR / "seances") or path.suffix not in EXTENSIONS:
+        raise HTTPException(404, "fichier introuvable")
+    if not path.is_file():
+        if path.suffix == ".pdf" and (url := _source_pdf(path.relative_to(DATA_DIR).as_posix())):
+            return RedirectResponse(source_url(url), status_code=301)
         raise HTTPException(404, "fichier introuvable")
     return FileResponse(path, media_type=EXTENSIONS[path.suffix])
+
+
+def _source_pdf(fichier: str) -> str | None:
+    with sqlite3.connect(f"file:{DB_PATH}?mode=ro", uri=True) as conn:
+        r = conn.execute("SELECT url_source FROM document WHERE fichier = ?", (fichier,)).fetchone()
+    return r[0] if r else None
 
 
 if FRONT.is_dir():

@@ -9,12 +9,13 @@ Selon ce qui est publié (et le niveau demandé) :
 
 Rien n'est effacé : un champ déjà renseigné (par un niveau précédent ou par le PV) est gardé,
 sauf le titre et la date de publication, qui suivent Agora. L'étape peut être relancée seule.
+Un PDF déjà lu puis supprimé (étape 11) n'est relu qu'avec --force (outils/documents.py).
 """
 
 import json
 
 from ..flux import Contexte, EtapeIgnoree
-from ..outils import db
+from ..outils import db, documents
 from ..outils.elus import completer_groupes, elu_id
 from ..outils.pdf import open_pdf, page_text
 from ..outils.reseau import sha256_of
@@ -56,8 +57,8 @@ def executer(ctx: Contexte) -> str:
         delib_ids = dict(conn.execute("SELECT numero, id FROM deliberation WHERE seance_id = ?", (seance_id,)))
 
         # Niveau 1 : projets de l'ordre du jour.
-        if (src / "ordre_du_jour.pdf").exists():
-            rapports = ordre_du_jour.parse(src / "ordre_du_jour.pdf")
+        if odj := documents.obtenir(ctx, "ordre_du_jour.pdf"):
+            rapports = ordre_du_jour.parse(odj)
             for r in rapports:
                 if r.numero not in delib_ids:
                     delib_ids[r.numero] = db.insert(conn, "deliberation", {
@@ -89,11 +90,11 @@ def executer(ctx: Contexte) -> str:
                 continue
             if d["type"] == "pv" and ctx.niveau < 3:
                 continue
-            path = src / d["fichier"]
+            path = documents.obtenir(ctx, d["fichier"]) or src / d["fichier"]
             values = {"seance_id": seance_id, "deliberation_id": delib_ids.get(d["numero"]),
                       "type": d["type"], "titre": d["titre"], "url_source": d["url"],
                       "recupere_le": d["recupere_le"]}
-            if path.exists():
+            if path.exists():      # sinon (PDF supprimé après traitement) : texte et empreinte gardés
                 pdf = open_pdf(path)
                 texte = None if d["type"] == "pv" else page_text(pdf)   # PV : découpé à l'étape 3
                 values.update(sha256=sha256_of(path), taille=path.stat().st_size, nb_pages=pdf.page_count,

@@ -16,6 +16,7 @@ import sqlite3
 from urllib.parse import quote
 
 from . import moteur
+from .base import source_url
 
 SITE = os.environ.get("CONSEILS_OUVERTS_SITE", "https://conseils-ouverts.org").rstrip("/")
 LIMITE_MAX = 200
@@ -99,7 +100,7 @@ def _pv_source(pv: dict | None, page_pv: int | None) -> str | None:
     """Lien vers le PDF officiel du PV (Agora), à la page citée quand on la connaît."""
     if not pv:
         return None
-    return pv["url_source"] + (f"#page={page_pv}" if page_pv else "")
+    return source_url(pv["url_source"]) + (f"#page={page_pv}" if page_pv else "")
 
 
 # --- Séances -----------------------------------------------------------------------------------
@@ -145,6 +146,8 @@ def seance(conn, date: str, instance: str = "conseil", collectivite: str | None 
         v["url"] = youtube(v["youtube_id"])
     s["documents"] = _rows(conn.execute("SELECT type, titre, url_source, nb_pages FROM document WHERE seance_id = ? "
                                         "AND type IN ('ordre_du_jour', 'compte_rendu', 'pv') ORDER BY type", (sid,)))
+    for doc in s["documents"]:
+        doc["url_source"] = source_url(doc["url_source"])
     s["presences"] = dict(conn.execute("SELECT statut, count(*) FROM presence WHERE seance_id = ? GROUP BY statut",
                                        (sid,)).fetchall())
     s["sections"] = _rows(conn.execute("SELECT ordre, titre, partie, page_pv FROM section WHERE seance_id = ? "
@@ -254,6 +257,8 @@ def deliberation(conn, numero: str, debat_max: int = 60, collectivite: str | Non
                                               "ORDER BY publie_le", (did,)))
     d["documents"] = _rows(conn.execute("SELECT type, titre, url_source, nb_pages FROM document "
                                         "WHERE deliberation_id = ? ORDER BY type DESC", (did,)))
+    for doc in d["documents"]:
+        doc["url_source"] = source_url(doc["url_source"])
     texte = _row(conn.execute("SELECT texte FROM document WHERE deliberation_id = ? AND type = 'deliberation'", (did,)))
     d["texte_extrait"] = (texte or {}).get("texte", "")[:4000] or None
     d["scrutins"] = []

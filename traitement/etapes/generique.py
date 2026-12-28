@@ -10,7 +10,8 @@ l'adaptateur de la collectivité (traitement/sources/adaptateurs/), puis import 
 
 Étape 2 — import : séance, délibérations (titre, commission, rapporteur, résultat, vote publié),
 documents (texte extrait), vidéos. Comme pour la Métropole, rien n'est effacé d'un passage à
-l'autre ; le titre, le résultat et le statut suivent la source.
+l'autre ; le titre, le résultat et le statut suivent la source. Les PDF ne restent que le temps
+du traitement (étape 11, outils/documents.py).
 
 Le niveau de publication n'a pas cours ici : tout ce que la collectivité a publié est pris.
 """
@@ -23,7 +24,7 @@ from datetime import date, datetime
 from pathlib import Path
 
 from ..flux import Contexte, EtapeIgnoree
-from ..outils import db, reseau
+from ..outils import db, documents as pdfs, reseau
 from ..outils.elus import elu_id
 from ..outils.pdf import alleger, open_pdf, page_text
 from ..outils.reseau import sha256_of
@@ -70,6 +71,10 @@ def sources(ctx: Contexte) -> str:
     documents = {d["fichier"]: d for d in manifest.get("documents", [])}
 
     def fetch(kind: str, url: str, path: Path, titre: str, numero: str | None = None) -> bool:
+        connu = documents.get(path.relative_to(dest).as_posix())
+        if connu and connu.get("supprime_le") and not path.exists() and not force:
+            connu.update(url=url, titre=titre)      # déjà lu puis supprimé (étape 11)
+            return True
         try:
             if reseau.download(s, url, path, force) and (gain := alleger(path)):
                 log.info("%s allégé sans perte : %.0f Mo → %.0f Mo", path.name, gain[0] / 2**20, gain[1] / 2**20)
@@ -200,19 +205,21 @@ def importer(ctx: Contexte) -> str:
 
         n_docs = 0
         for d in m["documents"]:
-            path = src / d["fichier"]
-            if not path.exists():
-                continue
-            pdf = open_pdf(path)
+            path = pdfs.obtenir(ctx, d["fichier"]) or src / d["fichier"]
             values = {"seance_id": seance_id, "deliberation_id": delib_ids.get(d["numero"]), "type": d["type"],
-                      "titre": d["titre"], "url_source": d["url"], "recupere_le": d["recupere_le"],
-                      "sha256": sha256_of(path), "taille": path.stat().st_size, "nb_pages": pdf.page_count,
-                      "texte": None if d["type"] == "pv" else page_text(pdf)}
+                      "titre": d["titre"], "url_source": d["url"], "recupere_le": d["recupere_le"]}
+            if path.exists():
+                pdf = open_pdf(path)
+                values.update(sha256=sha256_of(path), taille=path.stat().st_size, nb_pages=pdf.page_count,
+                              texte=None if d["type"] == "pv" else page_text(pdf))
+            elif not d.get("supprime_le"):
+                continue        # sinon : PDF supprimé après traitement, texte et empreinte gardés
             db.upsert(conn, "document", {"fichier": settings.relative(path)}, values)
             n_docs += 1
-        # Fichier retiré depuis un passage précédent (page d'attente prise pour un PV…) : document retiré.
+        # Document retiré du manifeste depuis un passage précédent (page d'attente prise pour un PV…).
+        gardes = {settings.relative(src / d["fichier"]) for d in m["documents"]}
         for doc_id, fichier in conn.execute("SELECT id, fichier FROM document WHERE seance_id = ?", (seance_id,)).fetchall():
-            if fichier and not (settings.data_dir / fichier).exists():
+            if fichier not in gardes:
                 conn.execute("DELETE FROM document WHERE id = ?", (doc_id,))
         bilan.append(f"{n_docs} documents")
 

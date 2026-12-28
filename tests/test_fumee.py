@@ -44,3 +44,17 @@ def test_mcp(client):
         "jsonrpc": "2.0", "id": 1, "method": "initialize",
         "params": {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "ci", "version": "0"}}})
     assert r.status_code == 200
+
+
+def test_pdf_supprime_redirige_vers_la_source(client):
+    import sqlite3
+    from api.base import DB_PATH
+    with sqlite3.connect(DB_PATH) as conn:
+        sid = conn.execute("INSERT INTO seance (collectivite_id, instance, date, titre) "
+                           "VALUES (1, 'conseil', '2026-12-14', 'Conseil')").lastrowid
+        conn.execute("INSERT INTO document (seance_id, type, titre, url_source, fichier) VALUES "
+                     "(?, 'pv', 'PV', 'https://exemple.fr/pv.jsp?name=Procès-verbal', "
+                     "'seances/conseil/2026-12-14/pv.pdf')", (sid,))
+    r = client.get("/fichiers/seances/conseil/2026-12-14/pv.pdf", follow_redirects=False)
+    assert r.status_code == 301 and r.headers["location"] == "https://exemple.fr/pv.jsp?name=Proc%C3%A8s-verbal"
+    assert client.get("/fichiers/seances/conseil/2026-12-14/autre.pdf").status_code == 404

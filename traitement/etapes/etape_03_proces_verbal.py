@@ -10,7 +10,9 @@ d'une délibération (commission, rapporteur…) sont gardés, les présences is
 d'appel des délibérations sont complétées (groupe, pouvoir), les élus déjà connus reçoivent
 leur prénom. Seul ce qui vient du PV (sections, prises de parole, scrutins, votes,
 rectifications) est recréé quand l'étape est relancée ; relancer alors les étapes 4 et
-suivantes. Ignorée tant que le PV n'est pas publié (plusieurs mois après la séance).
+suivantes. Ignorée tant que le PV n'est pas publié (plusieurs mois après la séance), et une
+fois son PDF supprimé par l'étape 11 : ce qui en a été tiré est alors gardé tel quel ; --force
+le retélécharge pour le relire.
 """
 
 import logging
@@ -18,7 +20,7 @@ import re
 
 from ..flux import Contexte, EtapeIgnoree
 from ..groupes import correspondances
-from ..outils import db
+from ..outils import db, documents
 from ..outils.elus import completer_groupes, elu_id as find_elu, groupe_id as find_groupe
 from ..outils.ocr import Ocr
 from ..outils.textes import cle
@@ -42,8 +44,10 @@ def _statut(resultat: str | None) -> str | None:
 
 
 def executer(ctx: Contexte) -> str:
-    pdf = ctx.dossier / "pv.pdf"
-    if not pdf.exists():
+    pdf = documents.obtenir(ctx, "pv.pdf")
+    if pdf is None:
+        if documents.supprime(ctx.dossier, "pv.pdf"):
+            raise EtapeIgnoree("PV déjà lu, PDF supprimé après traitement (--force pour le relire)")
         raise EtapeIgnoree("PV pas encore publié")
     if not ctx.collectivite.historique:
         from . import pv_generique

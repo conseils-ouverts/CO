@@ -106,7 +106,8 @@ CREATE TABLE IF NOT EXISTS deliberation (
     UNIQUE (collectivite_id, numero)
 );
 
--- Fichiers sources téléchargés (PDF d'Agora).
+-- Documents sources (PDF) : téléchargés le temps du traitement, supprimés une fois lus (étape 11) ;
+-- le site renvoie à url_source.
 CREATE TABLE IF NOT EXISTS document (
     id               INTEGER PRIMARY KEY,
     seance_id        INTEGER NOT NULL REFERENCES seance(id) ON DELETE CASCADE,
@@ -114,12 +115,12 @@ CREATE TABLE IF NOT EXISTS document (
     type             TEXT NOT NULL CHECK (type IN ('ordre_du_jour', 'deliberation', 'annexe', 'pv', 'compte_rendu')),
     titre            TEXT,
     url_source       TEXT NOT NULL,
-    fichier          TEXT NOT NULL UNIQUE,    -- chemin relatif au dossier de données
+    fichier          TEXT NOT NULL UNIQUE,    -- chemin relatif au dossier de données (le temps du traitement)
     sha256           TEXT,
     taille           INTEGER,                 -- octets
     nb_pages         INTEGER,
     recupere_le      TEXT,
-    texte            TEXT                     -- texte extrait (délibérations, annexes, CR)
+    texte            TEXT                     -- texte extrait (délibérations, annexes, CR), gardé après suppression
 );
 
 -- Prises de parole du PV, dans l'ordre de la séance.

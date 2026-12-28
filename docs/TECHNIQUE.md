@@ -42,7 +42,7 @@ privée), 22/04/2026 au niveau 2, 15/12/2025 au niveau 3.
 
 ### Les étapes
 
-La veille continue (étape 0) enregistre les lives ; le flux de dix étapes numérotées est
+La veille continue (étape 0) enregistre les lives ; le flux de onze étapes numérotées est
 lancé à la main, à l'un des trois niveaux. Chaque étape lit ce que produisent les précédentes
 (fichiers de la séance, base SQLite), peut être relancée seule et est inscrite dans un
 journal. Une étape réservée à un niveau supérieur est ignorée.
@@ -64,6 +64,7 @@ flowchart LR
     S3 & S4 & S2 --> S9["9 · Indexation"]
     M[(Modèle de langue)] & S4 --> S10["10 · Résumé"]
     S6 & S7 & S8 & S9 & S10 --> P["Plateforme<br/><small>api/ et front/</small>"]
+    S3 & S2 --> S11["11 · Nettoyage<br/><small>PDF supprimés une fois lus</small>"]
 ```
 
 | N° | Étape | Dès le niveau | Fichier | Produit |
@@ -79,6 +80,20 @@ flowchart LR
 | 8 | Moments clés | 2 | `etapes/etape_08_moments_cles.py` | `article`, `impact`, `moment_cle` ; cache `presse/<numero>-<empreinte>.xml` |
 | 9 | Indexation | 1 | `etapes/etape_09_indexation.py` | index de recherche plein texte (FTS5) |
 | 10 | Résumé | 1 | `etapes/etape_10_resume.py` | `resume` (1 à 4 paragraphes) ; cache des faits `resume/<empreinte>.json` |
+| 11 | Nettoyage | 1 | `etapes/etape_11_nettoyage.py` | PDF de la séance supprimés une fois lus (`supprime_le` dans le manifeste) |
+
+**Les PDF ne restent sur le disque que le temps du traitement.** Une fois lus (importés par
+l'étape 2, et pour le PV lus sans erreur par l'étape 3), l'étape 11 les supprime ; la base garde
+leur texte, leur empreinte (sha256), leur taille et leur nombre de pages, et le site renvoie au
+document sur le site de la collectivité (`document.url_source`, page du PV comprise :
+`#page=N`). Un ancien lien `/fichiers/…pdf` est redirigé vers la source. L'étape 1 ne
+retélécharge pas un PDF supprimé, et les étapes 2 et 3 gardent ce qu'elles en avaient tiré
+(l'étape 3 est alors « ignorée : PV déjà lu »). Pour relire un PDF après une amélioration de
+la lecture (harmonisation…), `--force` le retélécharge, aux étapes 1, 2 ou 3 :
+`niveau 3 DATE --depuis 2 --force` ; l'étape 11 le supprime ensuite. `--garder-pdf` garde les
+PDF (mise au point d'une lecture). Le cache de l'OCR (`pv.ocr.json`) est gardé : relire un PV
+ne refait pas l'OCR. Limite : si la collectivité retire ou déplace un document, le lien
+casse ; le texte reste en base, et l'empreinte permet de reconnaître une copie retrouvée.
 
 Une étape qui n'a rien à faire est **ignorée** sans interrompre le flux, en le disant : pas
 de texte pour la vidéo (étape 4), pas de fichier de classement (étape 5), ni PV ni repères
@@ -177,7 +192,8 @@ conseils-ouverts/
 │   │   ├── etape_07_moments.py
 │   │   ├── etape_08_moments_cles.py
 │   │   ├── etape_09_indexation.py
-│   │   └── etape_10_resume.py
+│   │   ├── etape_10_resume.py
+│   │   └── etape_11_nettoyage.py
 │   ├── sources/            lecture des sources, sans base de données
 │   │   ├── agora.py        portail Agora : index des séances, page de séance
 │   │   ├── ordre_du_jour.py  ordre du jour : rubriques, commissions, rapports
@@ -193,6 +209,7 @@ conseils-ouverts/
 │   │   ├── db.py           connexion SQLite, schéma, référentiels
 │   │   ├── reseau.py       HTTP avec reprises, téléchargement avec cache
 │   │   ├── pdf.py          lignes positionnées des PDF (PyMuPDF), pages tournées
+│   │   ├── documents.py    PDF gardés le temps du traitement, retéléchargés pour être relus
 │   │   ├── ocr.py          tesseract, en parallèle et avec cache
 │   │   ├── whisper.py      transcription locale (faster-whisper, facultatif)
 │   │   ├── elus.py         identification des élus d'une source à l'autre
@@ -279,7 +296,8 @@ traitement etapes                                              # niveaux et éta
 
 Options : `--instance commission_permanente` (défaut : `conseil`) ; pour l'étape 1,
 `--sans-video` (métadonnées et sous-titres seuls : le site lit alors la vidéo depuis YouTube),
-`--video ID` (imposer la vidéo), `--force` (retélécharger) ; pour l'étape 4,
+`--video ID` (imposer la vidéo), `--force` (retélécharger ; aux étapes 2 et 3, retélécharger
+les PDF supprimés pour les relire) ; pour l'étape 11, `--garder-pdf` ; pour l'étape 4,
 `--transcrire` (transcription locale, longue) ; pour l'étape 5, `--fichier` et `--source`. Options générales, avant la commande : `--cookies fichier.txt` si
 YouTube bloque (voir `enregistrement/README.md`), `--tesseract chemin`, `-d dossier` pour un
 autre dossier de données, `-v` pour le détail.
@@ -293,11 +311,12 @@ pour lire le PV (l'OCR est en cache dans `pv.ocr.json`).
 
 ```
 donnees/
-├── conseils-ouverts.sqlite       base (reconstructible à partir des fichiers ci-dessous)
+├── conseils-ouverts.sqlite       base (reconstructible à partir des fichiers ci-dessous et des PDF des collectivités)
 ├── sauvegardes/                  sauvegardes quotidiennes (deploy/sauvegarde.sh)
 ├── enregistrements/              vidéos de la veille, en attente de rangement (étape 1)
 └── seances/conseil/2025-12-15/
     ├── manifeste.json            URL source → fichier local, complété d'un niveau à l'autre
+    │                             (les PDF ci-dessous : le temps du traitement, étape 11)
     ├── ordre_du_jour.pdf         niveau 1 (quand Agora le publie encore)
     ├── agora.html                page de la séance sur Agora (niveau 2)
     ├── deliberations/            2025-3257.pdf, 2025-3332_annexe.pdf… (niveau 2)
@@ -315,9 +334,10 @@ plateforme                              # alias de python -m api : http://127.0.
 plateforme --port 8043 --recharger      # autre port, rechargement du code modifié
 ```
 
-L'API lit la base produite par le flux (en lecture seule) et sert aussi les vidéos et les PDF
-des séances (requêtes partielles : on peut se déplacer dans une vidéo de plusieurs heures),
-ainsi que le site (sur le serveur, Apache sert lui-même `/fichiers/`). Dossier de données : `donnees/`, ou la variable `CONSEILS_OUVERTS_DONNEES`.
+L'API lit la base produite par le flux (en lecture seule) et sert aussi les vidéos des séances
+(requêtes partielles : on peut se déplacer dans une vidéo de plusieurs heures),
+ainsi que le site (sur le serveur, Apache sert lui-même les vidéos de `/fichiers/`). Les
+documents renvoient au PDF sur le site de la collectivité (`url`, encodée). Dossier de données : `donnees/`, ou la variable `CONSEILS_OUVERTS_DONNEES`.
 Port par défaut 8042 (sur le serveur, 80/443 sont pris par Apache). Sur le serveur, l'API n'écoute que 127.0.0.1 :
 pour la consulter depuis un poste, `ssh -L 8042:127.0.0.1:8042 serveur`, puis http://127.0.0.1:8042.
 
@@ -331,7 +351,7 @@ pour la consulter depuis un poste, `ssh -L 8042:127.0.0.1:8042 serveur`, puis ht
 | `GET /api/recherche?q=&type=&depuis=&jusqua=&elu=&tri=&section=` | recherche transversale : délibérations, débats (un résultat par point de l'ordre du jour, `section` pour tous ses passages), texte des vidéos (groupé de même d'après les repères de la vidéo, `video`, `de_ms`, `a_ms` pour tous ses passages) ; période, élu (débats seulement), tri `pertinence` ou `date` |
 | `GET /api/elus`, `GET /api/elus/{id}` | élus, présences, prises de parole, votes |
 | `GET /api/referentiels` | thématiques, types d'acte, commissions, groupes (filtres) |
-| `GET /fichiers/seances/…` | vidéos et PDF des séances |
+| `GET /fichiers/seances/…` | vidéos des séances ; un PDF supprimé une fois lu : redirection (301) vers la source |
 
 Le site (`front/`) est volontairement simple et sans étape de compilation (Vue 3 servi par
 le site, `front/vendor/`, aucun script tiers hormis le lecteur YouTube) : liste des séances ; page séance avec la vidéo, les chapitres, les
@@ -448,7 +468,8 @@ rsync -av serveur:Sources/conseils-ouverts/donnees/sauvegardes/ donnees/sauvegar
 ```
 
 Restauration : `gunzip -c conseils-ouverts.sqlite.gz > donnees/conseils-ouverts.sqlite` (service
-arrêté), `tar -xzf fichiers.tar.gz -C <dépôt>`. Les PDF se retéléchargent (étape 1) ; les vidéos
+arrêté), `tar -xzf fichiers.tar.gz -C <dépôt>`. Les PDF ne sont pas gardés (étape 11) : ils se
+retéléchargent depuis la source avec `--force` ; les vidéos
 de la veille ont une copie sur un poste.
 
 ### Mesure d'audience
@@ -609,7 +630,9 @@ Comment c'est câblé :
   versions omettent des PV) et le déclare en `text/plain` sans jeu de caractères : l'index est
   lu plusieurs fois et fusionné, et décodé en UTF-8. Des pages de séance arrivent tronquées :
   elles sont redemandées. Les liens vers les PDF sont des jetons opaques, stables mais
-  impossibles à construire.
+  impossibles à construire (le 28 décembre 2026, un échantillon de 93 liens relevés depuis 2020,
+  toutes collectivités, répondait encore ; ceux de la Ville de Lyon contiennent des espaces et
+  des caractères accentués, à encoder).
 - Agora sert aussi des pages de séance **incomplètes en apparence entières** (9 délibérations
   sur 80) : l'étape 1 garde la page enregistrée si elle en liste davantage.
 - **L'ordre du jour** n'est publié sur l'index d'Agora que pour la prochaine séance : le

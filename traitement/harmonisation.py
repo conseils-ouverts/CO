@@ -14,7 +14,8 @@ le flux ne corrige pas seul (il complète sans effacer) :
 - groupes des PV en double (« Synergies‐Métropole » / « Synergies-Métropole ») : fusionnés.
 
 À lancer après l'import du référentiel des groupes (python -m traitement.groupes), qui donne
-les autres noms des élus, puis relancer le flux des séances (niveau 3 --depuis 2) pour
+les autres noms des élus, puis relancer le flux des séances (niveau 3 --depuis 2 --force, qui
+retélécharge les PDF supprimés une fois lus) pour
 rattacher aux bons élus ce qui l'était aux fiches supprimées. Sans effet une fois les données
 en ordre.
 """
