@@ -41,7 +41,7 @@ def executer(ctx: Contexte) -> str:
     supprimes, octets, gardes = 0, 0, []
     for d in manifest.get("documents", []):
         path = ctx.dossier / d["fichier"]
-        if not path.exists() or path.suffix != ".pdf":
+        if not path.exists() or path.suffix not in (".pdf", ".doc"):     # .doc : délibération en Word
             continue
         row = ctx.conn.execute("SELECT sha256 FROM document WHERE fichier = ?",
                                (ctx.settings.relative(path),)).fetchone()

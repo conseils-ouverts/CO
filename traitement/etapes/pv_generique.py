@@ -5,9 +5,12 @@ Ailleurs, les PV n'ont pas la même forme ; on en tire ce qui est commun à tous
 
 - les points de l'ordre du jour : une ligne qui commence par le numéro complet d'une délibération
   de la séance (« DEL-26-0291 - … » à Toulouse, « D_26_0579 … » à la Ville de Lyon), sinon par son
-  rang (« 12 - PLAN DE PROTECTION… » à Nantes, rang = derniers chiffres du numéro) ;
+  rang (« 12 - PLAN DE PROTECTION… » à Nantes, rang = derniers chiffres du numéro ; en 2020-2022,
+  « 03 - Charte de déontologie… », titre en minuscules reconnu à sa ressemblance avec celui d'une délibération) ;
+- les points annoncés « Mme la MAIRE donne lecture du dossier no 2, intitulé : » (Ville de Nantes, 2020-2022) ;
 - les prises de parole : « M. Prénom NOM : … », « Mme NOM Prénom, Adjointe : … », « Mme la Maire : … »
-  (Nantes, Ville de Lyon), ou une ligne faite des seuls initiale et nom de l'orateur, le texte
+  (Nantes, Ville de Lyon), « Mme la MAIRE – … », « Monsieur NOM - … » (Ville de Nantes 2020-2022,
+  Ville de Lille), ou une ligne faite des seuls initiale et nom de l'orateur, le texte
   suivant à la ligne (« J-L. MOUDENC », Toulouse) ;
 - les réactions de la salle (« Applaudissements. ») ;
 - les en-têtes et pieds de page, lignes répétées de page en page, sont retirés.
@@ -39,6 +42,11 @@ log = logging.getLogger(__name__)
 CIVILITE = r"(?P<civ>(?i:M\.|Mme|MM\.|Monsieur|Madame))"
 # « M. Prénom NOM : texte », « Mme NOM Prénom, Adjointe : texte », « Mme la Maire : texte »
 PAROLE = re.compile(rf"^{CIVILITE}\s+(?P<qui>[^:]{{2,90}}?)\s*:\s*(?P<texte>.*)$")
+# « Mme la MAIRE – texte », « Monsieur DESLANDES - texte » (Ville de Nantes 2020-2022, Ville de Lille) :
+# seulement si c'est la forme du PV (plus fréquente que celle à deux-points)
+PAROLE_TIRET = re.compile(rf"^{CIVILITE}\s+(?P<qui>[^:]{{2,90}}?)\s+[–-]\s+(?P<texte>.*)$")
+# « Mme la MAIRE donne lecture du dossier no 2, intitulé : » (Ville de Nantes 2020-2022)
+DOSSIER = re.compile(r"donne lecture d(?:u|es) dossiers? n[o°]s?\s*(?P<rang>\d{1,3})\b")
 # « J-L. MOUDENC » ou « J. CARLES » seuls sur la ligne (Toulouse)
 # « F. BRIANÇON : texte » (Ville de Toulouse)
 INITIALE_PAROLE = re.compile(r"^(?P<ini>[A-Z][a-zé]?(?:-[A-Z][a-zé]?)?\.)\s+(?P<nom>[A-ZÀ-Ý][A-ZÀ-Ý'’ -]*[A-ZÀ-Ý])\s*:\s*(?P<texte>.*)$")
@@ -48,6 +56,9 @@ FONCTIONS = re.compile(r"(?i)\b(maire|pr[ée]sidente?|vice-pr[ée]sidente?|adjoi
 SALLE = re.compile(r"(?i)^\(?\s*(applaudissements|brouhaha|rires|hu[ée]es|protestations|exclamations|murmures|"
                    r"interruptions?|vives? r[ée]actions?|suspension de s[ée]ance)\b[^.]{0,80}\.?\)?\.?$")
 RANG = re.compile(r"^(?P<rang>\d{1,3})\s*[-–]\s+(?P<titre>[A-ZÀ-ÝŒ0-9\"«' ][^a-z]{8,})$")
+# « 03 - Charte de déontologie – … » (Nantes, 2020-2022) : titre en minuscules, reconnu seulement s'il
+# est celui d'une délibération de la séance (sinon « 1 - approuve … », ligne du dispositif, passerait).
+RANG_LIBRE = re.compile(r"^(?P<rang>\d{1,3})\s*[-–]\s*(?P<titre>[A-ZÀ-ÝŒ\"«'].{8,})$")
 PARTICULES = {"de", "du", "des", "d'", "d’", "la", "le", "van", "von", "di", "da"}
 
 
@@ -83,7 +94,7 @@ SOMMAIRE = re.compile(r"(\.\s?){5,}|…{3,}|_{5,}")
 def _lignes(pdf) -> list[tuple[int, str]]:
     """Lignes du PV (page, texte), sans les en-têtes et pieds de page répétés."""
     doc = pymupdf.open(pdf)
-    pages = [[l.strip() for l in p.get_text().split("\n")] for p in doc]
+    pages = [[l.replace("\xa0", " ").strip() for l in p.get_text().split("\n")] for p in doc]
     gabarit = lambda l: re.sub(r"\d+", "#", l)  # noqa: E731  « Page 30 », « 177/221 »
     frequence = Counter(g for p in pages for g in {gabarit(l) for l in p if l})
     # Un orateur qui parle sur presque chaque page (le président) n'est pas un en-tête.
@@ -139,6 +150,11 @@ def lire(pdf, delibs: dict[str, str]) -> list[Point]:
                 meilleur, score = n, p
         return meilleur if score >= min(25, len(k) - 3) else None
 
+    def mots_communs(a: str, b: str) -> int:
+        """Mots d'au moins 5 lettres communs aux deux titres (« Charte de déontologie – … » / « Charte locale de déontologie »)."""
+        mots = lambda s: {w for w in re.findall(r"\w+", cle(s)) if len(w) >= 5}
+        return len(mots(a) & mots(b or ""))
+
     lignes = _lignes(pdf)
     # Les numéros complets en tête de ligne suffisent-ils (Toulouse, Ville de Lyon) ? Sinon, les rangs (Nantes).
     par_numero = sum(1 for _, l in lignes if any(l.startswith(n) for n in complets)) >= 2
@@ -148,6 +164,14 @@ def lire(pdf, delibs: dict[str, str]) -> list[Point]:
     seuls = sum(1 for _, l in lignes if ORATEUR_SEUL.match(l))
     paroles = sum(1 for _, l in lignes if (m := PAROLE.match(l)) and _orateur(m) or INITIALE_PAROLE.match(l))
     orateur_seul = seuls > paroles
+    tiret = sum(1 for _, l in lignes if (m := PAROLE_TIRET.match(l)) and _orateur(m)) > paroles
+
+    def parole(l: str) -> Prise | None:
+        if (m := PAROLE.match(l)) and (p := _orateur(m)):
+            return p
+        if tiret and (m := PAROLE_TIRET.match(l)) and (p := _orateur(m)):
+            return p
+        return None
 
     points = [Point("Ouverture de la séance", 1)]
     courante: Prise | None = None
@@ -161,12 +185,20 @@ def lire(pdf, delibs: dict[str, str]) -> list[Point]:
                            and len(l[len(n):].strip(" -–:")) >= 8), None)
         elif m := RANG.match(l):
             numero = par_titre(m.group("titre")) or par_rang.get(int(m.group("rang")))
+        elif m := RANG_LIBRE.match(l):
+            numero = par_titre(m.group("titre"))
+            if numero is None and (n := par_rang.get(int(m.group("rang")))) and mots_communs(m.group("titre"), delibs[n]) >= 2:
+                numero = n
+        elif (m := DOSSIER.search(l)) and (numero := par_rang.get(int(m.group("rang")))):
+            points.append(Point(delibs[numero] or numero, page, numero))
+            courante = None
+            continue
         if numero:
-            titre = re.sub(r"^[\s\-–:]+", "", l[len(numero):] if l.startswith(numero) else RANG.match(l).group("titre"))
+            titre = re.sub(r"^[\s\-–:]+", "", l[len(numero):] if l.startswith(numero) else m.group("titre"))
             points.append(Point(titre.strip() or numero, page, numero))
             courante = None
             continue
-        if (m := PAROLE.match(l)) and (p := _orateur(m)):
+        if p := parole(l):
             p.page = page
             points[-1].prises.append(p)
             courante = p
@@ -197,8 +229,17 @@ def lire(pdf, delibs: dict[str, str]) -> list[Point]:
             if p.type == "parole" and p.texte.startswith("«") and p.texte.endswith("»"):
                 p.texte = p.texte[1:-1].strip()
         pt.prises = [p for p in pt.prises if p.texte and not (p.type == "recit" and PRESENCES.match(p.texte))]
-    # Un numéro vu deux fois : la première occurrence est une entrée du sommaire, son contenu va au point précédent.
-    derniers = {pt.numero: i for i, pt in enumerate(points) if pt.numero}
+    # Un numéro vu deux fois : on garde l'occurrence dont le titre ressemble le plus à celui de la délibération,
+    # la dernière à égalité (la première est alors une entrée du sommaire) ; le contenu de l'autre va au point
+    # précédent. Le rang seul peut tomber sur une liste numérotée d'une annexe (« 1 - DÉLÉGATAIRES… », Nantes).
+    # Plafond : deux titres ressemblants (l'un peut être coupé en fin de ligne) sont à égalité.
+    def ressemblance(pt: Point) -> int:
+        return min(20, len(os.path.commonprefix([cle(pt.titre), cle(delibs.get(pt.numero) or "")])))
+
+    derniers: dict[str, int] = {}
+    for i, pt in enumerate(points):
+        if pt.numero and (pt.numero not in derniers or ressemblance(pt) >= ressemblance(points[derniers[pt.numero]])):
+            derniers[pt.numero] = i
     for i in range(len(points) - 1, 0, -1):
         if points[i].numero and derniers[points[i].numero] != i:
             points[i - 1].prises += points.pop(i).prises

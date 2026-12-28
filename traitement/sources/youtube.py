@@ -84,7 +84,8 @@ DUREE_MIN_S = 1800          # les résumés de quelques minutes ne sont pas des 
 def _liste(url: str, cookies: Path | None) -> list[dict]:
     if url not in _listes:
         try:
-            with yt_dlp.YoutubeDL(_opts(cookies, extract_flat=True, playlistend=300)) as ydl:
+            # Toute la chaîne : les séances de 2020-2023 sont au-delà des 300 dernières vidéos (Toulouse).
+            with yt_dlp.YoutubeDL(_opts(cookies, extract_flat=True)) as ydl:
                 _listes[url] = list(ydl.extract_info(url, download=False).get("entries") or [])
         except Exception as e:
             log.warning("Chaîne YouTube illisible (%s) : %s", url, e)
@@ -104,6 +105,17 @@ def _mentionne(title: str, day: date) -> bool:
     return any(f" {v} " in key for v in variantes) and (not years or str(day.year) in years)
 
 
+ORDINAUX = {"premiere": 1, "deuxieme": 2, "seconde": 2, "troisieme": 3, "quatrieme": 4}
+
+
+def _rang_partie(title: str) -> int:
+    """« Partie 2/2 », « 2e partie », « DEUXIEME PARTIE » → 2 ; 9 sans indication."""
+    k = cle(title)
+    if m := re.search(r"partie ?(\d{1,2})\b", k) or re.search(r"(?<!\d)(\d{1,2})(?:e|er|ere|eme)? ?partie", k):
+        return int(m.group(1))
+    return next((n for mot, n in ORDINAUX.items() if re.search(rf"\b{mot} partie\b", k)), 9)
+
+
 def find_videos_chaine(day: date, chaine: str, motif: str, onglets: list[str] | None = None,
                        cookies: Path | None = None) -> list[VideoRef]:
     """Vidéos d'une séance sur la chaîne d'une collectivité : titre conforme au motif (expression
@@ -120,8 +132,7 @@ def find_videos_chaine(day: date, chaine: str, motif: str, onglets: list[str] | 
     integrales = [v for v in videos if not re.search(r"partie|en direct|\blive\b", cle(v.get("title") or ""))]
     if integrales:
         videos = integrales
-    videos.sort(key=lambda v: (re.findall(r"(\d+)(?:e|er|ere|eme)? ?partie|partie ?(\d+)", cle(v["title"])) or [("9", "")],
-                               v.get("title")))
+    videos.sort(key=lambda v: (_rang_partie(v.get("title") or ""), v.get("title")))
     return [VideoRef(v["id"], v.get("title") or "") for v in videos]
 
 

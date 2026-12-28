@@ -11,7 +11,7 @@ umask 077     # config.toml (adresse ntfy) est dans l'archive : lisible par le s
 
 DEPOT="$(cd "$(dirname "$0")/.." && pwd)"
 CIBLE="$DEPOT/donnees/sauvegardes/$(date +%F)"
-JOURS="${SAUVEGARDES_JOURS:-14}"
+JOURS="${SAUVEGARDES_JOURS:-7}"
 
 mkdir -p "$CIBLE"
 # .backup : copie cohérente même si un traitement écrit dans la base au même moment.

@@ -2,7 +2,7 @@
 dont les séances se traitent une à une avec python -m traitement).
 
     python -m traitement.lot liste [-c SLUG …]              séances publiées à traiter
-    python -m traitement.lot traiter [-c SLUG …] [--sans-presse] [--depuis-etape N] [--jusqua-etape N]
+    python -m traitement.lot traiter [-c SLUG …] [--sans-presse] [--force] [--depuis-etape N] [--jusqua-etape N]
 
 Pour chaque collectivité (toutes par défaut), chaque séance du conseil publiée depuis la date
 `depuis` de traitement/collectivites.toml et jusqu'à aujourd'hui passe par le flux complet
@@ -45,6 +45,8 @@ def main() -> int:
         p.add_argument("--date", action="append", help="séance(s) précise(s), AAAA-MM-JJ")
         if nom == "traiter":
             p.add_argument("--sans-presse", action="store_true")
+            p.add_argument("--force", action="store_true",
+                           help="retélécharger et relire les documents, même ceux supprimés après traitement (étape 11)")
             p.add_argument("--depuis-etape", default="1")
             p.add_argument("--jusqua-etape", default=None)
     args = parser.parse_args()
@@ -68,7 +70,7 @@ def main() -> int:
         last = flux.trouver(args.jusqua_etape).numero if args.jusqua_etape else etapes[-1].numero
         for jour in jours:
             t0 = time.monotonic()
-            ctx = flux.Contexte(settings, "conseil", jour, {"sans_presse": args.sans_presse}, niveau=3,
+            ctx = flux.Contexte(settings, "conseil", jour, {"sans_presse": args.sans_presse, "force": args.force}, niveau=3,
                                 collectivite=c)
             try:
                 ok = flux.executer(ctx, [e for e in etapes if first <= e.numero <= last])

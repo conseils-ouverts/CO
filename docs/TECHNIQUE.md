@@ -257,10 +257,10 @@ elle est découverte automatiquement et prend place selon son numéro.
 ## Installation et commandes
 
 Le dépôt a son venv à sa racine. Les alias de
-[`alias.sh`](../alias.sh) se règlent sur l'emplacement du dépôt : ce sont les mêmes partout. Prérequis : Python ≥ 3.11, ffmpeg et tesseract avec le français.
+[`alias.sh`](../alias.sh) se règlent sur l'emplacement du dépôt : ce sont les mêmes partout. Prérequis : Python ≥ 3.11, ffmpeg, tesseract avec le français et catdoc (délibérations en Word de la Ville de Lyon, 2020-2022).
 
 ```bash
-sudo apt install ffmpeg python3-venv tesseract-ocr tesseract-ocr-fra
+sudo apt install ffmpeg python3-venv tesseract-ocr tesseract-ocr-fra catdoc
 cd conseils-ouverts                  # racine du dépôt
 python3 -m venv .venv
 .venv/bin/pip install -r requirements.txt -r enregistrement/requirements.txt
@@ -399,7 +399,7 @@ qui ne nomment pas le site (adresse IP nue). Fichiers de [`deploy/`](../deploy/)
 Installation d'un serveur neuf (Debian 13), une fois le DNS pointé (`A` du domaine et de `www`) :
 
 ```bash
-sudo apt install -y git python3-venv apache2 certbot python3-certbot-apache ffmpeg tesseract-ocr tesseract-ocr-fra sqlite3 fail2ban unattended-upgrades
+sudo apt install -y git python3-venv apache2 certbot python3-certbot-apache ffmpeg tesseract-ocr tesseract-ocr-fra catdoc sqlite3 fail2ban unattended-upgrades
 sudo ufw allow 22/tcp && sudo ufw allow 80/tcp && sudo ufw allow 443/tcp && sudo ufw enable
 git clone <adresse du dépôt> ~/Sources/conseils-ouverts      # données : copier donnees/ depuis une sauvegarde
 cd ~/Sources/conseils-ouverts && python3 -m venv .venv
@@ -461,7 +461,7 @@ sudo systemctl enable --now conseils-ouverts-deploiement.timer
 Ce qui n'existe que sur le serveur (la base, les classements produits par le modèle de langue
 et le lexique, `enregistrement/config.toml`) est sauvegardé chaque nuit à 5 h 30 par
 [`deploy/sauvegarde.sh`](../deploy/sauvegarde.sh) dans `donnees/sauvegardes/AAAA-MM-JJ/`
-(14 jours gardés). Ces copies restent sur le serveur : les rapatrier régulièrement sur un poste,
+(7 jours gardés). Ces copies restent sur le serveur : les rapatrier régulièrement sur un poste,
 
 ```bash
 rsync -av serveur:Sources/conseils-ouverts/donnees/sauvegardes/ donnees/sauvegardes/
@@ -598,15 +598,20 @@ Comment c'est câblé :
   autres que la Métropole de Lyon ; les étapes 4 à 10 sont communes. Dossiers des séances :
   `donnees/seances/<slug>/<instance>/<date>/` (la Métropole de Lyon garde `donnees/seances/<instance>/<date>/`).
 - **En lot** : `python -m traitement.lot liste` (séances de chaque collectivité depuis sa date
-  `depuis`), `python -m traitement.lot traiter [-c SLUG …] [--sans-presse] [--depuis-etape N]
-  [--jusqua-etape N]` ; le classement par le modèle de langue se lance entre les étapes 4 et 5 :
+  `depuis`), `python -m traitement.lot traiter [-c SLUG …] [--date AAAA-MM-JJ …] [--sans-presse] [--force]
+  [--depuis-etape N] [--jusqua-etape N]` (`--force` retélécharge et relit les documents, même supprimés
+  par l'étape 11) ; le classement par le modèle de langue se lance entre les étapes 4 et 5 :
   `python -m traitement.classement_llm -c <slug> classer`. `--sans-presse` n'interroge pas Google
   Actualités : l'étape 8 refiltre les résultats déjà en cache (`presse/*.xml`) au lieu de les effacer.
 - **Lecture générique des PV** (`etapes/pv_generique.py`) : points de l'ordre du jour reconnus au
-  numéro de délibération en tête de ligne, sinon au rang et au titre (« 12 - TITRE ») ; orateurs
-  « M./Mme … : », « F. NOM : » ou initiale et nom seuls sur la ligne ; réactions de la salle ;
+  numéro de délibération en tête de ligne, sinon au rang et au titre (« 12 - TITRE », ou « 03 - Titre »
+  ressemblant à celui de la délibération de ce rang), ou à « donne lecture du dossier no N » ; orateurs
+  « M./Mme … : », « Mme la MAIRE – », « Monsieur NOM - » (si c'est la forme dominante du PV),
+  « F. NOM : » ou initiale et nom seuls sur la ligne ; réactions de la salle ;
   en-têtes de page répétés retirés ; couverture, liste des présents et sommaire (points de conduite,
-  numéro vu deux fois) écartés. Une séance sans vidéo affiche le verbatim du PV seul, sans instants. Pas de scrutins ni de votes nominatifs (sauf la Métropole de
+  numéro vu deux fois : on garde l'occurrence au titre le plus proche de la délibération, la dernière à
+  égalité) écartés. Ville de Lille : délibérations lues dans le PV quand la liste manque (2020-2022) ;
+  liste ou PV en image lus par OCR. Ville de Lyon 2020-2022 : délibérations en Word (`.doc`, catdoc). Une séance sans vidéo affiche le verbatim du PV seul, sans instants. Pas de scrutins ni de votes nominatifs (sauf la Métropole de
   Lyon) ; les votes publiés en données ouvertes (Toulouse) donnent un scrutin par délibération.
 - **API** : paramètre `collectivite` (slug, défaut `metropole-lyon`) sur les routes du site et
   de l'API v1, outils MCP compris ; `/api/collectivites` et `/api/v1/collectivites`.

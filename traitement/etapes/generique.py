@@ -4,7 +4,8 @@ l'adaptateur de la collectivité (traitement/sources/adaptateurs/), puis import 
 Étape 1 — sources (donnees/seances/<collectivité>/<instance>/<date>/) :
     manifeste.json        séance, délibérations (ce qu'en dit la source), documents, vidéos
     ordre_du_jour.pdf, compte_rendu.pdf, pv.pdf   quand la collectivité les publie
-    deliberations/        <numéro>.pdf (sans les annexes, pour ménager le stockage)
+    deliberations/        <numéro>.pdf (sans les annexes, pour ménager le stockage) ; <numéro>.doc quand la
+                          collectivité publie en Word (Ville de Lyon, 2020-2022), texte lu par catdoc
     video/                <id>.info.json et sous-titres (la vidéo elle-même n'est pas téléchargée :
                           elle est lue sur YouTube ; seule la Métropole de Lyon en garde une copie)
 
@@ -19,6 +20,8 @@ Le niveau de publication n'a pas cours ici : tout ce que la collectivité a publ
 import json
 import logging
 import re
+import shutil
+import subprocess
 from dataclasses import asdict
 from datetime import date, datetime
 from pathlib import Path
@@ -33,11 +36,23 @@ from ..sources import adaptateurs, youtube
 
 log = logging.getLogger(__name__)
 FICHIERS = {"ordre_du_jour": "ordre_du_jour.pdf", "pv": "pv.pdf", "compte_rendu": "compte_rendu.pdf"}
+WORD = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"      # Word 97-2003 (.doc), lu par catdoc
 YOUTUBE_ID = re.compile(r"(?:v=|youtu\.be/|embed/)([\w-]{11})")
 
 
 def nom_fichier(numero: str) -> str:
     return re.sub(r"[^\w.-]", "_", numero) + ".pdf"
+
+
+def texte_word(path: Path) -> str | None:
+    """Texte d'une délibération en Word 97-2003 (catdoc : sudo apt install catdoc)."""
+    try:
+        r = subprocess.run(["catdoc", "-d", "utf-8", "-w", str(path)], capture_output=True, timeout=120, check=True)
+    except (OSError, subprocess.SubprocessError) as e:
+        log.warning("Texte illisible (%s) : %s", e, path.name)
+        return None
+    lignes = (espaces(l) for l in r.stdout.decode("utf-8", "replace").splitlines())
+    return "\n".join(l for l in lignes if l) or None
 
 
 def trouver_seance(ctx: Contexte, s) -> adaptateurs.SeanceSource:
@@ -71,17 +86,24 @@ def sources(ctx: Contexte) -> str:
     documents = {d["fichier"]: d for d in manifest.get("documents", [])}
 
     def fetch(kind: str, url: str, path: Path, titre: str, numero: str | None = None) -> bool:
-        connu = documents.get(path.relative_to(dest).as_posix())
-        if connu and connu.get("supprime_le") and not path.exists() and not force:
-            connu.update(url=url, titre=titre)      # déjà lu puis supprimé (étape 11)
-            return True
+        for p in (path, path.with_suffix(".doc")):
+            connu = documents.get(p.relative_to(dest).as_posix())
+            if connu and connu.get("supprime_le") and not p.exists() and not force:
+                connu.update(url=url, titre=titre)      # déjà lu puis supprimé (étape 11)
+                return True
+        if path.with_suffix(".doc").exists() and not force:
+            path = path.with_suffix(".doc")             # Word, déjà téléchargé et pas encore lu
         try:
-            if reseau.download(s, url, path, force) and (gain := alleger(path)):
+            if reseau.download(s, url, path, force) and path.read_bytes()[:4] == b"%PDF" and (gain := alleger(path)):
                 log.info("%s allégé sans perte : %.0f Mo → %.0f Mo", path.name, gain[0] / 2**20, gain[1] / 2**20)
         except Exception as e:
             log.warning("Téléchargement impossible (%s) : %s", e, url)
             return False
-        if path.read_bytes()[:4] != b"%PDF":
+        entete = path.read_bytes()[:8]
+        if entete[:4] != b"%PDF" and kind == "deliberation" and entete == WORD and shutil.which("catdoc"):
+            if path.suffix != ".doc":                   # Ville de Lyon, 2020-2022 : délibérations en Word
+                path = path.replace(path.with_suffix(".doc"))
+        elif entete[:4] != b"%PDF":
             log.warning("Pas un PDF, ignoré : %s", url)
             path.unlink()
             return False
@@ -208,7 +230,10 @@ def importer(ctx: Contexte) -> str:
             path = pdfs.obtenir(ctx, d["fichier"]) or src / d["fichier"]
             values = {"seance_id": seance_id, "deliberation_id": delib_ids.get(d["numero"]), "type": d["type"],
                       "titre": d["titre"], "url_source": d["url"], "recupere_le": d["recupere_le"]}
-            if path.exists():
+            if path.exists() and path.suffix == ".doc":
+                values.update(sha256=sha256_of(path), taille=path.stat().st_size, nb_pages=None,
+                              texte=texte_word(path))
+            elif path.exists():
                 pdf = open_pdf(path)
                 values.update(sha256=sha256_of(path), taille=path.stat().st_size, nb_pages=pdf.page_count,
                               texte=None if d["type"] == "pv" else page_text(pdf))

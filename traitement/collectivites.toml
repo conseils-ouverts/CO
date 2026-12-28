@@ -11,7 +11,7 @@
 #     lille          pages du site lille.fr (listes de délibérations et PV en PDF)
 #   avec ses réglages dans [collectivite.source] ;
 # - `youtube` : chaîne et motif du titre des vidéos des séances (facultatif) ;
-# - `depuis` : première séance traitée (le stockage du serveur est compté) ;
+# - `depuis` : première séance traitée (2020-07-01 : installation des conseils du mandat 2020-2026) ;
 # - `enregistrement` : enregistrement des lives par la veille (enregistrement/), Métropole de Lyon seule.
 #
 # L'identifiant (`id`) est fixe : il est enregistré dans la base. La Métropole de Lyon garde le 1,
@@ -44,7 +44,7 @@ president = "Maire"
 logo = "logos/ville-lyon.png"
 couleur = "#d6001c"
 adaptateur = "webdelib"
-depuis = "2026-03-01"
+depuis = "2020-07-01"
 youtube = { chaine = "@villedelyon", motif = "conseil municipal" }
 source = { base = "https://lyon-webdelib.digitechcloud.fr/webdelibplus_Central/", assemblee = "Conseil Municipal" }
 
@@ -59,7 +59,7 @@ president = "Président"
 logo = "logos/metropole-lille.svg"
 couleur = "#e30613"
 adaptateur = "mel"
-depuis = "2026-03-01"
+depuis = "2020-07-01"
 youtube = { chaine = "@metropoledelille", onglet = "streams", motif = "conseil metropolitain" }
 
 [[collectivite]]
@@ -73,7 +73,7 @@ president = "Maire"
 logo = "logos/ville-lille.svg"
 couleur = "#c8102e"
 adaptateur = "lille"
-depuis = "2026-03-01"
+depuis = "2020-07-01"
 
 [[collectivite]]
 id = 5
@@ -86,7 +86,7 @@ president = "Présidente"
 logo = "logos/metropole-nantes.svg"
 couleur = "#00a19a"
 adaptateur = "arcade"
-depuis = "2026-03-01"
+depuis = "2020-07-01"
 source = { base = "https://leaa-citoyens.nantesmetropole.fr/", vue = "sessionsListingNMCM", essentiel = "conseil-metropolitain", assemblee = "Conseil Metropolitain;Conseil Métropolitain" }
 
 [[collectivite]]
@@ -100,7 +100,7 @@ president = "Maire"
 logo = "logos/ville-nantes.svg"
 couleur = "#ffd400"
 adaptateur = "arcade"
-depuis = "2026-03-01"
+depuis = "2020-07-01"
 source = { base = "https://leaa-citoyens.nantesmetropole.fr/", vue = "sessionsListingVDNCM", essentiel = "conseil-municipal", assemblee = "Conseil Municipal" }
 
 [[collectivite]]
@@ -114,7 +114,7 @@ president = "Président"
 logo = "logos/metropole-toulouse.svg"
 couleur = "#a6093d"
 adaptateur = "actes"
-depuis = "2026-03-01"
+depuis = "2020-07-01"
 youtube = { chaine = "@Toulousefr", motif = "conseil de toulouse metropole" }
 source = { base = "https://deliberations.toulouse.fr/", site = 2 }
 
@@ -129,6 +129,6 @@ president = "Maire"
 logo = "logos/ville-toulouse.svg"
 couleur = "#f30898"
 adaptateur = "actes"
-depuis = "2026-03-01"
+depuis = "2020-07-01"
 youtube = { chaine = "@Toulousefr", motif = "conseil municipal" }
 source = { base = "https://deliberations.toulouse.fr/", site = 1 }
