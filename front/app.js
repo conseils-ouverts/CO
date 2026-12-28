@@ -611,7 +611,8 @@ const Seance = {
         <div v-if="onglet==='documents'">
           <ul class="liste">
             <li v-for="d in s.documents"><a :href="d.url" target="_blank" rel="noopener">{{ d.titre }}</a>
-              <span class="doux petit"> · {{ d.nb_pages }} pages · sur le site de la collectivité</span></li>
+              <span class="doux petit"> · {{ d.nb_pages }} pages · {{ d.url === d.url_source ? 'sur le site de la collectivité'
+                : 'à ouvrir depuis la page de la séance, sur le site de la collectivité' }}</span></li>
           </ul>
           <p v-if="!s.documents.length" class="doux">Aucun document général publié pour l'instant.</p>
         </div>
@@ -703,7 +704,8 @@ const Deliberation = {
         </template>
         <h3>Documents</h3>
         <ul class="liste"><li v-for="doc in d.documents"><a :href="doc.url" target="_blank" rel="noopener">{{ doc.titre }}</a>
-          <span class="doux petit"><span v-if="doc.nb_pages"> · {{ doc.nb_pages }} pages</span> · sur le site de la collectivité</span></li></ul>
+          <span class="doux petit"><span v-if="doc.nb_pages"> · {{ doc.nb_pages }} pages</span> · {{ doc.url === doc.url_source
+            ? 'sur le site de la collectivité' : 'à ouvrir depuis la page de la séance, sur le site de la collectivité' }}</span></li></ul>
         <p v-if="!d.documents.length && d.url_source"><a :href="d.url_source" target="_blank" rel="noopener">La délibération
           sur le site de la collectivité</a></p>
         <p v-else-if="!d.documents.length" class="doux">Pas encore publiés.</p>

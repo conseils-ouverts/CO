@@ -14,7 +14,7 @@ from fastapi.responses import FileResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 
 from . import collectivites, deliberations, elus, mcp_serveur, recherche, referentiels, seances, swagger, v1
-from .base import DATA_DIR, DB_PATH, source_url
+from .base import DATA_DIR, DB_PATH, lien_document
 from .limite import LimiteDebit
 
 FRONT = Path(__file__).resolve().parent.parent / "front"
@@ -50,15 +50,16 @@ def fichier(chemin: str) -> FileResponse | RedirectResponse:
         raise HTTPException(404, "fichier introuvable")
     if not path.is_file():
         if path.suffix == ".pdf" and (url := _source_pdf(path.relative_to(DATA_DIR).as_posix())):
-            return RedirectResponse(source_url(url), status_code=301)
+            return RedirectResponse(url, status_code=301)
         raise HTTPException(404, "fichier introuvable")
     return FileResponse(path, media_type=EXTENSIONS[path.suffix])
 
 
 def _source_pdf(fichier: str) -> str | None:
     with sqlite3.connect(f"file:{DB_PATH}?mode=ro", uri=True) as conn:
-        r = conn.execute("SELECT url_source FROM document WHERE fichier = ?", (fichier,)).fetchone()
-    return r[0] if r else None
+        r = conn.execute("SELECT d.url_source, s.url_agora FROM document d JOIN seance s ON s.id = d.seance_id "
+                         "WHERE d.fichier = ?", (fichier,)).fetchone()
+    return lien_document(*r) if r else None
 
 
 if FRONT.is_dir():

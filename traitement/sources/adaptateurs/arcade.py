@@ -4,7 +4,9 @@ API publique sans authentification (celle qu'appelle l'application JavaScript du
     public/api/entities/search/findBySpecification?viewName=…&filter=…
         filter « entityType.code = SEANCE,parameters.SEANCE_ASSEMBLY_LABEL in Conseil Municipal » : séances
         filter « parent.id = <id> » : enfants d'une entité
-    arcade/api/entities/content/<contentId> : fichier (PDF)
+    arcade/api/entities/content/<contentId> : fichier (PDF), à demander avec Accept: application/pdf
+        ou */* (un navigateur qui suit le lien reçoit une erreur 500 : le site renvoie donc à la
+        page de la séance, page_seance)
 
 Arborescence : SEANCE → REPORT (rapport : titre, rapporteur) et SEANCE_ANNEXE (procès-verbal, ordre
 du jour, liste des délibérations examinées…) ; REPORT → DELIB (numéro dans la séance, résultat du
@@ -49,6 +51,13 @@ def _params(e: dict) -> dict:
     return {p["propertyTypeCode"]: p.get("value") for p in e.get("parameters", [])}
 
 
+def page_seance(c, entite: int) -> str:
+    """Page de la séance sur le portail, qui liste ses délibérations et leurs fichiers : le lien à
+    donner au public, car les PDF (arcade/api/entities/content/…) ne s'ouvrent pas d'un clic (le
+    portail répond 500 quand le navigateur demande une page ; seul son script les affiche)."""
+    return urljoin(c.source["base"], f"arcade/index.html#/portal/advancedListing/{c.source['vue']}/details/{entite}")
+
+
 def _contenu(c, content_id: str | None) -> str | None:
     return urljoin(c.source["base"], f"arcade/api/entities/content/{content_id}") if content_id else None
 
@@ -64,7 +73,7 @@ def seances(c, s) -> list[SeanceSource]:
         d = date(int(debut[:4]), int(debut[4:6]), int(debut[6:8]))
         video = (p.get("SEANCE_VIDEO_URL") or "").strip() or None
         out.append(SeanceSource(d, f"{p.get('SEANCE_ASSEMBLY_LABEL') or c.assemblee} du {d:%d/%m/%Y}",
-                                url=urljoin(c.source["base"], "arcade/index.html"),
+                                url=page_seance(c, e["id"]),
                                 video_url=video, extra={"entite": e["id"]}))
     return sorted(out, key=lambda x: x.date)
 

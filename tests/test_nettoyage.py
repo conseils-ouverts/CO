@@ -97,3 +97,12 @@ def test_relu_puis_resupprime(ctx):
     _pdf(ctx.dossier / "pv.pdf", "Procès-verbal retéléchargé")      # --force : autre empreinte
     nettoyage.executer(ctx)
     assert not (ctx.dossier / "pv.pdf").exists()
+
+
+def test_arcade_renvoie_a_la_page_de_la_seance():
+    from api.base import lien_document
+    page = "https://leaa-citoyens.nantesmetropole.fr/arcade/index.html#/portal/advancedListing/v/details/54959"
+    pdf = "https://leaa-citoyens.nantesmetropole.fr/arcade/api/entities/content/99b7ffdd"
+    assert lien_document(pdf, page) == page
+    assert lien_document(pdf, "https://leaa-citoyens.nantesmetropole.fr/arcade/index.html") == pdf   # pas encore migrée
+    assert lien_document("https://agora.grandlyon.com/x.pdf", page) == "https://agora.grandlyon.com/x.pdf"

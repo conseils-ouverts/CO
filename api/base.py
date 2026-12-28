@@ -62,3 +62,17 @@ def source_url(url: str | None) -> str | None:
     """Adresse d'un document sur le site de la collectivité, encodée comme le ferait un navigateur
     (espaces, « n° », « Procès-verbal » dans celles de la Ville de Lyon)."""
     return quote(url, safe=":/?#[]@!$&'()*+,;=%~") if url else None
+
+
+# Portail Arcade (Ville de Nantes, Nantes Métropole) : ses PDF ne s'ouvrent pas d'un clic (le
+# portail répond 500 quand le navigateur demande une page, Accept: text/html) ; seul son script les
+# affiche. Lien donné à la place : la page de la séance sur le portail (seance.url_agora).
+ARCADE_CONTENU = "/arcade/api/entities/content/"
+
+
+def lien_document(url: str | None, page_seance: str | None = None) -> str | None:
+    """Lien à ouvrir d'un clic vers un document de la collectivité : le PDF lui-même, sinon la
+    page de la séance qui le liste."""
+    if url and ARCADE_CONTENU in url and page_seance and "#/portal/" in page_seance:
+        return page_seance
+    return source_url(url)
