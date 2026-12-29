@@ -145,10 +145,23 @@ def valider(r: dict, themes: dict, types: dict) -> dict | None:
 
 
 def classer_lot(lot: list[dict], sys_msg: str, cle: str, themes: dict, types: dict) -> dict[str, dict]:
-    """numero → classement ; une délibération mal classée est redemandée seule, une fois."""
+    """numero → classement ; une délibération mal classée est redemandée seule, une fois.
+    Certains lots font échouer le serveur à coup sûr (HTTP 502 à chaque essai, Ville de Lyon 16/12/2021,
+    alors que leurs moitiés passent) : un lot en échec est coupé en deux ; une délibération qui échoue
+    seule est laissée sans classement plutôt que d'arrêter la séance."""
     entree = [{k: v for k, v in d.items() if v} for d in lot]
-    rep = appeler([{"role": "system", "content": sys_msg},
-                   {"role": "user", "content": json.dumps(entree, ensure_ascii=False)}], cle)
+    messages = [{"role": "system", "content": sys_msg},
+                {"role": "user", "content": json.dumps(entree, ensure_ascii=False)}]
+    try:
+        rep = appeler(messages, cle, essais=2 if len(lot) > 1 else 4)
+    except RuntimeError:
+        if len(lot) == 1:
+            log.warning("%s : pas de réponse du modèle, laissée sans classement", lot[0]["numero"])
+            return {}
+        moitie = len(lot) // 2
+        log.info("Lot de %d en échec : coupé en deux", len(lot))
+        return (classer_lot(lot[:moitie], sys_msg, cle, themes, types)
+                | classer_lot(lot[moitie:], sys_msg, cle, themes, types))
     out = {}
     for r in rep.get("resultats", []) if isinstance(rep, dict) else []:
         if isinstance(r, dict) and (v := valider(r, themes, types)) and r.get("numero") in {d["numero"] for d in lot}:
