@@ -238,17 +238,35 @@ def extraits(conn, seance_id: int, noms_groupes: list[str], reperes: str = "") -
     return out
 
 
+def _points(ex: Extrait, texte: str, debut_ms: int, fin_ms: int, profondeur: int = 0) -> list[dict]:
+    """Faits relevés par le modèle dans un extrait. Certains extraits font échouer le serveur à coup sûr
+    (HTTP 502 à chaque essai, Toulouse Métropole 07/12/2023, extrait 3) : l'extrait est alors coupé en
+    deux, deux fois au plus ; si un quart d'extrait échoue encore, l'erreur remonte (panne du serveur)."""
+    noms = f"{ex.reperes}\n\n" if ex.reperes else ""
+    try:
+        rep = llm.appeler([{"role": "system", "content": _c(CONSIGNES_EXTRAIT)},
+                           {"role": "user", "content": f"{noms}Extrait (partie {ex.partie}, de {hms(debut_ms)} à "
+                                                       f"{hms(fin_ms)}) :\n{texte}"}],
+                          essais=2 if profondeur < 2 else 4)
+    except RuntimeError:
+        lignes = texte.split("\n")
+        if profondeur >= 2 or len(lignes) < 2:
+            raise
+        m = len(lignes) // 2
+        milieu = lire_hms(lignes[m].split("]", 1)[0] + "]") or debut_ms
+        log.info("   extrait de %s en échec : coupé en deux", hms(debut_ms))
+        return (_points(ex, "\n".join(lignes[:m]), debut_ms, milieu, profondeur + 1)
+                + _points(ex, "\n".join(lignes[m:]), milieu, fin_ms, profondeur + 1))
+    points = rep.get("points") if isinstance(rep, dict) else None
+    return [p for p in points or [] if isinstance(p, dict)][:FAITS_PAR_EXTRAIT]
+
+
 def faits_extrait(ex: Extrait, cache_dir) -> list[Fait]:
     cache = cache_dir / f"{ex.empreinte}.json"
     if cache.exists():
         points = json.loads(cache.read_text())
     else:
-        noms = f"{ex.reperes}\n\n" if ex.reperes else ""
-        rep = llm.appeler([{"role": "system", "content": _c(CONSIGNES_EXTRAIT)},
-                           {"role": "user", "content": f"{noms}Extrait (partie {ex.partie}, de {hms(ex.debut_ms)} à "
-                                                       f"{hms(ex.fin_ms)}) :\n{ex.texte}"}])
-        points = rep.get("points") if isinstance(rep, dict) else None
-        points = [p for p in points or [] if isinstance(p, dict)][:FAITS_PAR_EXTRAIT]
+        points = _points(ex, ex.texte, ex.debut_ms, ex.fin_ms)
         cache_dir.mkdir(parents=True, exist_ok=True)
         cache.write_text(json.dumps(points, ensure_ascii=False, indent=1))
         time.sleep(PAUSE_S)
