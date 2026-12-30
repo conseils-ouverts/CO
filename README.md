@@ -134,6 +134,7 @@ publique : son tableau de bord se consulte par un tunnel SSH depuis un poste.
 ssh -L 9042:127.0.0.1:9042 serveur          # laisser la session ouverte
 ```
 
+`serveur` est à remplacer par le nom d'hôte du serveur (ou son alias dans `~/.ssh/config`).
 Puis ouvrir http://localhost:9042 et se connecter avec le compte administrateur de Liwan.
 
 ## En cas de problème
