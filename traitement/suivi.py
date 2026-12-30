@@ -30,7 +30,8 @@ fin d'une transcription lancée par le mode direct.
 Notifications ntfy (facultatives) : une par séance mise en ligne ou passée au niveau supérieur,
 une par séance en erreur (premier échec, puis abandon). Adresse : variable NTFY_URL, dans
 l'environnement ou dans ~/.config/conseils-ouverts/suivi.env (ligne NTFY_URL=https://…/<sujet>) ;
-NTFY_EMAIL=<adresse> les fait aussi envoyer par e-mail par le serveur ntfy.
+NTFY_EMAIL=<adresse> les fait aussi envoyer par e-mail par le serveur ntfy, ce qui demande sur
+ntfy.sh un compte et son jeton d'accès : NTFY_JETON=tk_….
 Journal : donnees/journaux/suivi-AAAA-MM.log.
 """
 
@@ -400,7 +401,8 @@ def reglage(cle: str) -> str | None:
 
 
 def prevenir(titre: str, message: str, priorite: str = "default") -> None:
-    """Notification ntfy ; recopiée par e-mail si NTFY_EMAIL est réglé (ntfy l'envoie lui-même)."""
+    """Notification ntfy ; recopiée par e-mail si NTFY_EMAIL est réglé (ntfy l'envoie lui-même ;
+    ntfy.sh refuse l'e-mail sans compte : jeton d'accès dans NTFY_JETON)."""
     url = reglage("NTFY_URL")
     if not url:
         return
@@ -408,7 +410,9 @@ def prevenir(titre: str, message: str, priorite: str = "default") -> None:
     params = {"title": titre, "priority": priorite, "tags": "classical_building"}
     if email := reglage("NTFY_EMAIL"):
         params["email"] = email
-    req = urllib.request.Request(f"{url}?{urllib.parse.urlencode(params)}", data=message.encode(), method="POST")
+    entetes = {"Authorization": f"Bearer {jeton}"} if (jeton := reglage("NTFY_JETON")) else {}
+    req = urllib.request.Request(f"{url}?{urllib.parse.urlencode(params)}", data=message.encode(), method="POST",
+                                 headers=entetes)
     try:
         urllib.request.urlopen(req, timeout=15).close()
     except OSError as e:

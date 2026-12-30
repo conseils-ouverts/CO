@@ -489,8 +489,9 @@ délibérations → 2, sinon 1). Autres collectivités : niveau 3, tout ce qui e
 - **Notifications ntfy** (facultatives) : une par séance mise en ligne ou passée au niveau
   supérieur (avec le lien), une au premier échec et une à l'abandon. Adresse dans
   `~/.config/conseils-ouverts/suivi.env` (droits 600) : `NTFY_URL=https://ntfy.sh/<sujet difficile à deviner>`.
-  Avec `NTFY_EMAIL=<adresse>` en plus, ntfy envoie aussi chaque notification par e-mail (ntfy.sh
-  limite le nombre d'e-mails par jour : suffisant pour quelques séances par mois).
+  Avec `NTFY_EMAIL=<adresse>` en plus, ntfy envoie aussi chaque notification par e-mail. ntfy.sh
+  le refuse sans compte : créer un compte, puis un jeton d'accès (Compte → Jetons d'accès),
+  à mettre dans `NTFY_JETON=tk_…`. Le nombre d'e-mails par jour est limité selon l'offre.
 - **Journal** : `donnees/journaux/suivi-AAAA-MM.log` (et `journalctl -u conseils-ouverts-suivi`).
 
 ```bash
