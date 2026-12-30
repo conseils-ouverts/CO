@@ -135,3 +135,21 @@ def test_verrou_exclusif(tmp_path):
     assert suivi.verrou(settings, 0) is None
     premier.close()
     assert suivi.verrou(settings, 0) is not None
+
+
+def test_notification_sans_email_si_refuse(monkeypatch):
+    import io
+    import urllib.error
+    envois = []
+
+    def urlopen(req, timeout):
+        envois.append(req.full_url)
+        if "email=" in req.full_url:
+            raise urllib.error.HTTPError(req.full_url, 400, "Bad Request", {}, io.BytesIO(b'{"code":40053}'))
+        return io.BytesIO(b"{}")
+
+    monkeypatch.setenv("NTFY_URL", "https://ntfy.exemple/sujet")
+    monkeypatch.setenv("NTFY_EMAIL", "a@exemple.fr")
+    monkeypatch.setattr(suivi.urllib.request, "urlopen", urlopen)
+    suivi.prevenir("Titre", "Message")
+    assert len(envois) == 2 and "email=" not in envois[1]

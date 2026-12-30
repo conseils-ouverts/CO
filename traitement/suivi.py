@@ -48,6 +48,7 @@ import subprocess
 import sys
 import time
 import tomllib
+import urllib.error
 import urllib.parse
 import urllib.request
 from dataclasses import dataclass, field
@@ -411,12 +412,18 @@ def prevenir(titre: str, message: str, priorite: str = "default") -> None:
     if email := reglage("NTFY_EMAIL"):
         params["email"] = email
     entetes = {"Authorization": f"Bearer {jeton}"} if (jeton := reglage("NTFY_JETON")) else {}
-    req = urllib.request.Request(f"{url}?{urllib.parse.urlencode(params)}", data=message.encode(), method="POST",
-                                 headers=entetes)
-    try:
-        urllib.request.urlopen(req, timeout=15).close()
-    except OSError as e:
-        log.warning("Notification ntfy impossible : %s", e)
+    for essai in ([params, {k: v for k, v in params.items() if k != "email"}] if "email" in params else [params]):
+        req = urllib.request.Request(f"{url}?{urllib.parse.urlencode(essai)}", data=message.encode(), method="POST",
+                                     headers=entetes)
+        try:
+            urllib.request.urlopen(req, timeout=15).close()
+            return
+        except urllib.error.HTTPError as e:
+            # E-mail refusé (ntfy.sh sans compte, quota du jour atteint) : la notification part sans.
+            log.warning("Notification ntfy refusée (HTTP %s : %s)", e.code, e.read()[:200].decode("utf-8", "replace"))
+        except OSError as e:
+            log.warning("Notification ntfy impossible : %s", e)
+            return
 
 
 # ── Commandes ───────────────────────────────────────────────────────────────────
