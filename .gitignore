@@ -16,3 +16,7 @@ enregistrement/config.toml
 # Secrets
 .env
 *.env
+# Présentations de la démarche (PowerPoint et PDF) : gardées hors du dépôt
+docs/*.pptx
+docs/*.pdf
+docs/.~lock.*
