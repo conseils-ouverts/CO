@@ -1,0 +1,65 @@
+# Maires et présidents successifs des collectivités (hors Métropole de Lyon, dont le PV nomme la
+# présidence de séance). Dans les PV, l'orateur désigné par sa seule fonction (« M. le Maire »,
+# « Mme la Présidente ») est rattaché à la fiche de la personne en fonction à la date de la séance.
+# `de` : date de l'élection par le conseil (incluse) ; la période court jusqu'au `de` suivant.
+#
+# Sources : procès-verbaux d'installation (Toulouse 03/07/2020, Ville de Nantes 27/03/2026, Nantes
+# Métropole 03/04/2026), délibérations de la MEL (10/04/2026), presse (Lille 21/03/2025 et 27/03/2026,
+# Lyon 27/03/2026, Toulouse Métropole 09/04/2026, MEL 09/01/2026).
+#
+# Limite : une séance présidée par quelqu'un d'autre (doyen d'âge avant l'élection, adjoint ou
+# vice-président qui remplace) est attribuée quand même au titulaire.
+
+[[ville-lyon]]
+de = "2020-07-04"
+civilite = "M."
+prenom = "Grégory"
+nom = "Doucet"
+
+[[ville-nantes]]
+de = "2020-07-03"
+civilite = "Mme"
+prenom = "Johanna"
+nom = "Rolland"
+
+[[metropole-nantes]]
+de = "2020-07-10"
+civilite = "Mme"
+prenom = "Johanna"
+nom = "Rolland"
+
+[[ville-lille]]
+de = "2020-07-03"
+civilite = "Mme"
+prenom = "Martine"
+nom = "Aubry"
+
+[[ville-lille]]
+de = "2025-03-21"
+civilite = "M."
+prenom = "Arnaud"
+nom = "Deslandes"
+
+[[metropole-lille]]
+de = "2020-07-09"
+civilite = "M."
+prenom = "Damien"
+nom = "Castelain"
+
+[[metropole-lille]]
+de = "2026-01-09"           # président par intérim depuis la démission de Damien Castelain (décembre 2025)
+civilite = "M."
+prenom = "Éric"
+nom = "Skyronka"
+
+[[ville-toulouse]]
+de = "2020-07-03"
+civilite = "M."
+prenom = "Jean-Luc"
+nom = "Moudenc"
+
+[[metropole-toulouse]]
+de = "2020-07-16"
+civilite = "M."
+prenom = "Jean-Luc"
+nom = "Moudenc"

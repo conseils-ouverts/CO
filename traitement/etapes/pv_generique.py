@@ -8,6 +8,9 @@ Ailleurs, les PV n'ont pas la même forme ; on en tire ce qui est commun à tous
   rang (« 12 - PLAN DE PROTECTION… » à Nantes, rang = derniers chiffres du numéro ; en 2020-2022,
   « 03 - Charte de déontologie… », titre en minuscules reconnu à sa ressemblance avec celui d'une délibération) ;
 - les points annoncés « Mme la MAIRE donne lecture du dossier no 2, intitulé : » (Ville de Nantes, 2020-2022) ;
+- les délibérations votées après le débat de leur chapitre (Ville de Toulouse) : « 4.2 », le titre,
+  « …-(Jeunesses - - 26-0396) », le vote des groupes, « Adopté » ; le débat qui précède un ou plusieurs
+  de ces blocs consécutifs leur est rattaché ;
 - les prises de parole : « M. Prénom NOM : … », « Mme NOM Prénom, Adjointe : … », « Mme la Maire : … »
   (Nantes, Ville de Lyon), « Mme la MAIRE – … », « Monsieur NOM - … » (Ville de Nantes 2020-2022,
   Ville de Lille), ou une ligne faite des seuls initiale et nom de l'orateur, le texte
@@ -16,7 +19,8 @@ Ailleurs, les PV n'ont pas la même forme ; on en tire ce qui est commun à tous
 - les en-têtes et pieds de page, lignes répétées de page en page, sont retirés.
 
 Un point sans prise de parole (texte des délibérations, sommaire) n'est pas gardé. Un orateur
-désigné par sa fonction (« la Maire », « le Président ») n'est pas rattaché à un élu. Les élus
+désigné par sa seule fonction (« la Maire », « le Président ») est rattaché au maire ou au président
+en fonction ce jour-là (traitement/presidences.toml). Les élus
 nommés sont créés s'il le faut (outils/elus.py), propres à la collectivité.
 
 Écrit : section, intervention, et pour les délibérations débattues section_id, debattue.
@@ -32,6 +36,7 @@ from dataclasses import dataclass, field
 
 import pymupdf
 
+from .. import presidences
 from ..flux import Contexte, EtapeIgnoree
 from ..outils import db
 from ..outils.elus import elu_id as find_elu
@@ -81,12 +86,24 @@ class Point:
     page: int
     numero: str | None = None
     prises: list[Prise] = field(default_factory=list)
+    autres: list[str] = field(default_factory=list)     # délibérations votées après le même débat
+
+    @property
+    def numeros(self) -> list[str]:
+        return [self.numero, *self.autres] if self.numero else []
 
     @property
     def paroles(self) -> int:
         return sum(p.type == "parole" for p in self.prises)
 
 
+# Ville de Toulouse : « 4.2 » seul sur sa ligne, puis le titre, fermé par « -(Service - - 26-0396) » (le
+# numéro parfois coupé : « - 23- » / « 0261) »), le vote des groupes et le résultat. Au sommaire, le numéro
+# suit le service sans tiret (« (Jeunesses    26-0396) ») : ce n'est pas un bloc.
+BLOC = re.compile(r"^\d{1,2}\.\d{1,2}$")
+FIN_BLOC = re.compile(r"-\s+(\d{2})-\s*(\d{4})\)\s*$")
+VOEU = re.compile(r"^V(œ|oe)u du Conseil Municipal\b")
+RESULTAT_BLOC = re.compile(r"^(Adopt|Rejet|Retir|Pris acte|Prend acte|Le Conseil (Municipal )?(prend|a pris) acte)", re.I)
 PRESENCES = re.compile(r"(Présents?|Absents?|Excusés?|Pouvoirs?|Secrétaire de séance)\s*:")
 SOMMAIRE = re.compile(r"(\.\s?){5,}|…{3,}|_{5,}")
 
@@ -99,9 +116,41 @@ def _lignes(pdf) -> list[tuple[int, str]]:
     frequence = Counter(g for p in pages for g in {gabarit(l) for l in p if l})
     # Un orateur qui parle sur presque chaque page (le président) n'est pas un en-tête.
     repetees = {g for g, n in frequence.items() if n >= max(3, len(pages) * 0.3)
-                and not ORATEUR_SEUL.match(g) and not PAROLE.match(g)}
+                and not ORATEUR_SEUL.match(g) and not PAROLE.match(g) and g != "#.#"}   # « 4.2 » : bloc (Toulouse)
     return [(i, l) for i, p in enumerate(pages, 1) for l in p
             if l and gabarit(l) not in repetees and not re.fullmatch(r"[\d\s/]+|Page \d+( sur \d+)?", l)]
+
+
+def _blocs(lignes: list[tuple[int, str]], numeros: set[str]) -> dict[int, tuple[str, int]]:
+    """Blocs de délibération (Ville de Toulouse) : indice de la ligne « 4.2 » (ou « Vœu du Conseil… », les
+    vœux n'ont pas de rang) → (numéro, indice de la dernière ligne du bloc, celle du résultat). Le vote
+    des groupes et des élus qui ne participent pas peut tenir des dizaines de lignes avant le résultat."""
+    def debut(l: str) -> bool:
+        return bool(BLOC.match(l) or VOEU.match(l))
+
+    out: dict[int, tuple[str, int]] = {}
+    i = 0
+    while i < len(lignes):
+        if debut(lignes[i][1]):
+            texte = lignes[i][1] if VOEU.match(lignes[i][1]) else ""
+            for j in range(i + 1, min(i + 20, len(lignes))):
+                if debut(lignes[j][1]):
+                    break
+                texte += " " + lignes[j][1]
+                if (m := FIN_BLOC.search(texte)) and (n := f"{m[1]}-{m[2]}") in numeros:
+                    fin = j
+                    for k in range(j + 1, min(j + 80, len(lignes))):
+                        l = lignes[k][1]
+                        if debut(l) or PAROLE.match(l) or INITIALE_PAROLE.match(l):
+                            break
+                        if RESULTAT_BLOC.match(l):
+                            fin = k
+                            break
+                    out[i] = (n, fin)
+                    i = fin
+                    break
+        i += 1
+    return out
 
 
 def _civilite(c: str) -> str:
@@ -156,8 +205,10 @@ def lire(pdf, delibs: dict[str, str]) -> list[Point]:
         return len(mots(a) & mots(b or ""))
 
     lignes = _lignes(pdf)
+    blocs = _blocs(lignes, set(numeros))
+    en_blocs = len(blocs) >= 3
     # Les numéros complets en tête de ligne suffisent-ils (Toulouse, Ville de Lyon) ? Sinon, les rangs (Nantes).
-    par_numero = sum(1 for _, l in lignes if any(l.startswith(n) for n in complets)) >= 2
+    par_numero = not en_blocs and sum(1 for _, l in lignes if any(l.startswith(n) for n in complets)) >= 2
 
     # Orateur seul sur sa ligne (Toulouse Métropole) : seulement si c'est la forme du PV ; ailleurs, une
     # telle ligne est un rapporteur en tête de délibération (« M. AFFILE », Nantes Métropole).
@@ -175,7 +226,21 @@ def lire(pdf, delibs: dict[str, str]) -> list[Point]:
 
     points = [Point("Ouverture de la séance", 1)]
     courante: Prise | None = None
-    for page, l in lignes:
+    sauter, apres_bloc = -1, False
+    for idx, (page, l) in enumerate(lignes):
+        if idx <= sauter:
+            continue
+        if idx in blocs and en_blocs:
+            numero, sauter = blocs[idx]
+            if apres_bloc and points[-1].numero:        # blocs consécutifs : votés après le même débat
+                points[-1].autres.append(numero)
+            else:
+                points[-1].numero, points[-1].titre = numero, delibs[numero] or numero
+            apres_bloc, courante = True, None
+            continue
+        if apres_bloc:
+            points.append(Point("Suite des débats", page))
+            apres_bloc = False
         if SOMMAIRE.search(l):      # ligne de sommaire à points de conduite
             continue
         numero = None
@@ -252,6 +317,12 @@ def lire(pdf, delibs: dict[str, str]) -> list[Point]:
     points[0].prises = points[0].prises[debut:]
     if len(points) == 1:
         points[0].titre = "Débats de la séance"      # aucun point de l'ordre du jour reconnu
+    elif en_blocs and not points[-1].numero:
+        points[-1].titre = "Fin de la séance"
+    for pt in points:
+        if pt.autres:
+            pt.titre = f"{pt.titre} (et {len(pt.autres)} autre{'s' if len(pt.autres) > 1 else ''} délibération" \
+                       f"{'s' if len(pt.autres) > 1 else ''})"
     return [pt for pt in points if pt.paroles]
 
 
@@ -271,6 +342,7 @@ def executer(ctx: Contexte) -> str:
         conn.execute("DELETE FROM section WHERE seance_id = ?", (seance_id,))
         conn.execute("UPDATE deliberation SET section_id = NULL WHERE seance_id = ?", (seance_id,))
         elus: dict[tuple, int | None] = {}
+        titulaire = presidences.president_id(conn, ctx.collectivite.slug, jour)
         meilleur: dict[str, tuple[int, int]] = {}     # numéro → (prises de parole, section)
         ordre = 0
         for n, pt in enumerate(points, 1):
@@ -290,11 +362,14 @@ def executer(ctx: Contexte) -> str:
                             # fiche (nom, prénom vide) existe déjà pour l'autre ; l'orateur reste sans fiche.
                             elus[k] = None
                     elu = elus[k]
+                elif p.type == "parole" and p.fonction in presidences.FONCTIONS:
+                    elu = titulaire
                 db.insert(conn, "intervention", {
                     "section_id": section_id, "ordre": ordre, "type": p.type, "orateur": p.orateur,
                     "fonction": p.fonction, "elu_id": elu, "texte": p.texte, "page_pv": p.page})
-            if pt.numero and pt.numero in delibs and pt.paroles > meilleur.get(pt.numero, (0, 0))[0]:
-                meilleur[pt.numero] = (pt.paroles, section_id)
+            for numero in pt.numeros:
+                if numero in delibs and pt.paroles > meilleur.get(numero, (0, 0))[0]:
+                    meilleur[numero] = (pt.paroles, section_id)
         for numero, (paroles, section_id) in meilleur.items():
             conn.execute("UPDATE deliberation SET section_id = ?, debattue = ? WHERE id = ?",
                          (section_id, int(paroles > 1), delibs[numero]))
