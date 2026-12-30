@@ -1,0 +1,191 @@
+# Groupes politiques officiels des collectivités autres que la Métropole de Lyon (dont le
+# référentiel détaillé, avec les membres datés, vient de donnees/reference/groupes.json :
+# python -m traitement.groupes).
+#
+# Ces noms servent au résumé de séance (étape 10) : la consigne les donne au modèle de langue, et
+# un groupe cité dans le résumé qui n'y figure pas (nom déformé par la transcription, « groupe
+# Rudiel Geste ») déclenche une réécriture. Ils alimentent aussi les mandats proposés comme
+# période dans les filtres et la liste des groupes de l'API.
+#
+# Toute nouvelle collectivité doit avoir ici ses mandats et ses groupes, puis :
+#     python -m traitement.groupes_officiels [-c SLUG]
+# Écrire le nom sans « Groupe » ni « Les élus » devant : le résumé reconnaît un groupe à son
+# premier mot significatif.
+#
+# installation : séance d'installation du conseil (élection du maire ou du président) ;
+# un mandat court jusqu'à l'installation du suivant. Le président de chaque mandat vient de
+# presidences.toml.
+#
+# Sources : sites des collectivités (pages « groupes politiques » et « conseil municipal »,
+# procès-verbaux d'installation), presse locale ; consultées le 30/12/2026.
+
+[[ville-lyon]]
+periode = "2020-2026"
+installation = "2020-07-04"
+groupes = [
+    "Les Écologistes",
+    "Socialiste, la gauche sociale et écologique",
+    "Lyon en commun",
+    "Pour Lyon",
+    "Progressistes et républicains",
+    "Droite, Centre et Indépendants",
+]
+
+[[ville-lyon]]
+periode = "2026-2032"
+installation = "2026-03-27"
+groupes = [
+    "Les Écologistes",
+    "Socialiste, la gauche sociale et écologique",
+    "Communiste, républicain et citoyen",
+    "Gauche unitaire",
+    "Lyon humaniste, sociale et écologique",
+    "La France insoumise",
+    "Cœur lyonnais",
+    "Lyon ensemble",
+    "Lyon humaniste et démocrate",
+]
+
+[[ville-nantes]]
+periode = "2020-2026"
+installation = "2020-07-03"
+groupes = [
+    "Nantes citoyenne, sociale et écologique",
+    "Écologistes et citoyens",
+    "Gauche commune",
+    "Union démocratique bretonne",
+    "Mieux vivre à Nantes",
+]
+
+[[ville-nantes]]
+periode = "2026-2032"
+installation = "2026-03-27"
+groupes = [
+    "Socialistes et Citoyens",
+    "Écologistes et citoyens",
+    "Communistes et républicains",
+    "Union démocratique bretonne",
+    "Insoumis et Citoyens",
+    "Les unitaires",
+    "Nouveau souffle pour Nantes",
+    "Nouvelle Nantes",
+]
+
+[[metropole-nantes]]
+periode = "2020-2026"
+installation = "2020-07-10"
+groupes = [
+    "Socialistes, écologistes, radicaux, républicains, démocrates et apparentés",
+    "Écologiste et citoyen",
+    "Gauche citoyenne, sociale et écologiste",
+    "Communistes et républicains",
+    "Avenir métropolitain",
+    "Union des territoires métropolitains",
+]
+
+[[metropole-nantes]]
+periode = "2026-2032"
+installation = "2026-04-03"
+groupes = [
+    "Socialistes, écologistes, radicaux, républicains, démocrates et apparentés",
+    "Gauche citoyenne et écologiste",
+    "Communistes et républicains",
+    "Maires indépendants de Loire-Atlantique",
+    "Insoumis et citoyens",
+    "Métropole des communes",
+    "Nouveau souffle pour Nantes",
+]
+
+[[ville-lille]]
+periode = "2020-2026"
+installation = "2020-07-03"
+groupes = [
+    "Lille en commun",
+    "Lille verte",
+    "Faire respirer Lille",
+]
+
+[[ville-lille]]
+periode = "2026-2032"
+installation = "2026-03-27"
+groupes = [
+    "Tout pour Lille",
+    "Lille verte, solidaire et citoyenne",
+    "Lille insoumise, écologiste et populaire",
+    "Une autre Lille",
+    "Faire respirer Lille",
+]
+
+[[metropole-lille]]
+periode = "2020-2026"
+installation = "2020-07-09"
+groupes = [
+    "Métropole Passions Communes",
+    "Métropole Durable et Solidaire",
+    "Métropole Avenir",
+    "Métropole Innovante",
+    "Actions et Projets pour la Métropole",
+    "Métropole Écologiste Solidaire et Citoyenne",
+    "Rassemblement Citoyen",
+    "Gauche Métropolitaine",
+]
+
+[[metropole-lille]]
+periode = "2026-2032"
+installation = "2026-04-10"
+groupes = [
+    "Métropole Passions Communes",
+    "Métropole Durable et Solidaire",
+    "Métropole insoumise écologiste et solidaire",
+    "Métropole Avenir",
+    "Métropole Innovante",
+    "Métropole écologiste citoyenne et solidaire",
+    "Actions et Projets pour la Métropole",
+    "Rassemblement Citoyen",
+    "Tous unis pour une autre métropole",
+    "Gauche Métropolitaine",
+]
+
+[[ville-toulouse]]
+periode = "2020-2026"
+installation = "2020-07-03"
+groupes = [
+    "Aimer Toulouse",
+    "Archipel Citoyen",
+    "Alternative Municipaliste Citoyenne",
+    "Toulouse Écologiste, Solidaire et Citoyenne",
+]
+
+[[ville-toulouse]]
+periode = "2026-2032"
+installation = "2026-03-27"
+groupes = [
+    "Aimer Toulouse",
+    "Demain Toulouse",
+    "Vivre mieux, élu.e.s socialistes, écologistes, communistes et citoyen.ne.s",
+]
+
+[[metropole-toulouse]]
+periode = "2020-2026"
+installation = "2020-07-16"
+groupes = [
+    "Métropole d'Avenir",
+    "Indépendants",
+    "Métropole Solidaire de la Gauche Démocrate et Républicaine",
+    "Métropole Solidaire, Écologique et Démocratique",
+    "Métropole Écologiste et Citoyenne",
+    "Alternative Municipaliste Citoyenne",
+]
+
+[[metropole-toulouse]]
+periode = "2026-2032"
+installation = "2026-04-09"
+groupes = [
+    "Métropole d'Avenir",
+    "Métropole Solidaire, Écologique et Démocratique",
+    "Indépendants",
+    "Demain Toulouse Métropole",
+    "Territoires Solidaires et Écologiques",
+    "Métropole Écologiste",
+    "Gauche Unitaire et Républicaine",
+]

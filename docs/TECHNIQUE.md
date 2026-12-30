@@ -627,8 +627,16 @@ Huit collectivités, décrites dans `traitement/collectivites.toml` : Métropole
 d'origine, depuis 2020), Ville de Lyon, Métropole européenne de Lille, Ville de Lille, Nantes
 Métropole, Ville de Nantes, Toulouse Métropole et Ville de Toulouse (depuis mars 2026, début du
 mandat : le disque du serveur ne permet pas encore de remonter à 2020). **Ajouter une
-collectivité, c'est ajouter un bloc à ce fichier**, et un adaptateur de sources si son portail
-n'est pas déjà connu.
+collectivité, c'est ajouter un bloc à ce fichier**, un adaptateur de sources si son portail
+n'est pas déjà connu, et deux référentiels :
+
+- ses **mandats et groupes politiques officiels** dans `traitement/groupes_officiels.toml`, chargés
+  par `python -m traitement.groupes_officiels -c <slug>` (sans eux, le résumé de séance ne peut pas
+  écarter les noms de groupe déformés par la transcription ; la commande signale les collectivités
+  qui n'en ont pas). La Métropole de Lyon a son référentiel détaillé, membres datés compris
+  (`python -m traitement.groupes`) ;
+- ses **maires ou présidents successifs** dans `traitement/presidences.toml` (« M. le Maire » du PV
+  rattaché à sa fiche d'élu ; `python -m traitement.presidences -c <slug>` pour les séances déjà lues).
 
 | Collectivité | Adaptateur (`traitement/sources/adaptateurs/`) | Délibérations | PV (débats) | Vidéo |
 |---|---|---|---|---|
@@ -639,7 +647,7 @@ n'est pas déjà connu.
 | Nantes Métropole | `arcade` (API publique du portail) | portail, PDF | lecture générique (« M. Nom : « … » ») | YouTube non répertoriée, trouvée dans l'article « L'essentiel du conseil » |
 | Ville de Nantes | `arcade` | portail, PDF | lecture générique (partie « Débats ») | Vodalys, sans texte : aucune |
 | Toulouse Métropole | `actes` (diffusion des actes) + données ouvertes (votes) | portail, PDF | lecture générique (« J-L. MOUDENC » seul sur sa ligne) | YouTube @Toulousefr |
-| Ville de Toulouse | `actes` + données ouvertes | portail, PDF | débats lus, non rattachés aux délibérations (le numéro suit le débat) | YouTube @Toulousefr |
+| Ville de Toulouse | `actes` + données ouvertes | portail, PDF | lecture par blocs « 4.2 » (numéro en fin de titre, débat qui précède) | YouTube @Toulousefr |
 
 Comment c'est câblé :
 

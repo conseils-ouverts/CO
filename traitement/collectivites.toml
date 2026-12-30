@@ -13,6 +13,8 @@
 # - `youtube` : chaîne et motif du titre des vidéos des séances (facultatif) ;
 # - `depuis` : première séance traitée (2020-07-01 : installation des conseils du mandat 2020-2026) ;
 # - `enregistrement` : enregistrement des lives par la veille (enregistrement/), Métropole de Lyon seule.
+# Puis saisir ses mandats et groupes officiels (groupes_officiels.toml) et ses maires ou présidents
+# (presidences.toml) : voir docs/TECHNIQUE.md, « Plusieurs collectivités ».
 #
 # L'identifiant (`id`) est fixe : il est enregistré dans la base. La Métropole de Lyon garde le 1,
 # et ses dossiers de données restent à l'ancien emplacement (donnees/seances/<instance>/<date>/) ;
