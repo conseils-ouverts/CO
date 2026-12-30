@@ -38,7 +38,9 @@ Journal : donnees/journaux/suivi-AAAA-MM.log.
 import argparse
 import csv
 import fcntl
+import functools
 import hashlib
+import http.client
 import json
 import logging
 import os
@@ -401,6 +403,19 @@ def reglage(cle: str) -> str | None:
     return None
 
 
+class _HTTPSIPv4(urllib.request.HTTPSHandler):
+    """ntfy.sh compte le quota des comptes gratuits par adresse, et en IPv6 par bloc entier : celui de
+    l'hébergeur, partagé avec ses autres clients, est épuisé chaque jour. Le serveur passe donc par l'IPv4
+    (une socket IPv6 ne peut pas se lier à 0.0.0.0 : create_connection essaie l'adresse suivante)."""
+
+    def https_open(self, req):
+        return self.do_open(functools.partial(http.client.HTTPSConnection, source_address=("0.0.0.0", 0)),
+                            req, context=self._context)
+
+
+_ntfy = urllib.request.build_opener(_HTTPSIPv4)
+
+
 def prevenir(titre: str, message: str, priorite: str = "default") -> None:
     """Notification ntfy ; recopiée par e-mail si NTFY_EMAIL est réglé (ntfy l'envoie lui-même ;
     ntfy.sh refuse l'e-mail sans compte : jeton d'accès dans NTFY_JETON)."""
@@ -416,7 +431,7 @@ def prevenir(titre: str, message: str, priorite: str = "default") -> None:
         req = urllib.request.Request(f"{url}?{urllib.parse.urlencode(essai)}", data=message.encode(), method="POST",
                                      headers=entetes)
         try:
-            urllib.request.urlopen(req, timeout=15).close()
+            _ntfy.open(req, timeout=15).close()
             return
         except urllib.error.HTTPError as e:
             # E-mail refusé (ntfy.sh sans compte, quota du jour atteint) : la notification part sans.

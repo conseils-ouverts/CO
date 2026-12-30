@@ -150,6 +150,6 @@ def test_notification_sans_email_si_refuse(monkeypatch):
 
     monkeypatch.setenv("NTFY_URL", "https://ntfy.exemple/sujet")
     monkeypatch.setenv("NTFY_EMAIL", "a@exemple.fr")
-    monkeypatch.setattr(suivi.urllib.request, "urlopen", urlopen)
+    monkeypatch.setattr(suivi._ntfy, "open", urlopen)
     suivi.prevenir("Titre", "Message")
     assert len(envois) == 2 and "email=" not in envois[1]
