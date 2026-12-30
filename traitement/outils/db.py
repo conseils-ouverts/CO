@@ -97,6 +97,10 @@ def _migrate(conn: sqlite3.Connection) -> None:
     colonnes = {c[1] for c in conn.execute("PRAGMA table_info(resume)")}
     if colonnes and "texte" not in colonnes:
         conn.executescript("DROP TABLE IF EXISTS resume_ligne; DROP TABLE resume;")
+    # Vidéos Vodalys (décembre 2026) : lues depuis leur flux HLS.
+    colonnes = {c[1] for c in conn.execute("PRAGMA table_info(video)")}
+    if colonnes and "flux" not in colonnes:
+        conn.execute("ALTER TABLE video ADD COLUMN flux TEXT")
     # L'indexation est passée de l'étape 8 à l'étape 9 (moments clés en 8).
     if conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'journal'").fetchone():
         with conn:

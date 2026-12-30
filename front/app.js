@@ -490,13 +490,38 @@ const Seance = {
       yt?.destroy?.();
       yt = null;
     }
-    onBeforeUnmount(detruireYouTube);
-    watch(videoCourante, v => { if (v && !v.url) nextTick(() => lecteurYouTube(v.youtube_id)); else detruireYouTube(); });
+    // Vidéo lue depuis le flux HLS du diffuseur de la collectivité (Vodalys) : hls.js, sauf là où le
+    // navigateur lit le HLS lui-même (Safari).
+    let hls = null;
+    function lecteurFlux(flux) {
+      detruireFlux();
+      const el = video.value;
+      if (!el) return;
+      if (el.canPlayType("application/vnd.apple.mpegurl")) { el.src = flux; return; }
+      const brancher = () => {
+        hls = new Hls({ enableWorker: false });
+        hls.loadSource(flux);
+        hls.attachMedia(el);
+      };
+      if (window.Hls) return brancher();
+      let s = document.getElementById("hls-js");
+      if (!s) {
+        s = Object.assign(document.createElement("script"), { id: "hls-js", src: "vendor/hls.light-1.7.5.min.js" });
+        document.head.appendChild(s);
+      }
+      s.addEventListener("load", brancher, { once: true });
+    }
+    function detruireFlux() { hls?.destroy(); hls = null; }
+    onBeforeUnmount(() => { detruireYouTube(); detruireFlux(); });
+    watch(videoCourante, v => {
+      if (v && !v.url && !v.flux) nextTick(() => lecteurYouTube(v.youtube_id)); else detruireYouTube();
+      if (v?.flux) nextTick(() => lecteurFlux(v.flux)); else detruireFlux();
+    });
 
     function aller(ms, vid = videoId.value, lecture = true) {
       videoId.value = vid;
       nextTick(() => {
-        if (!videoCourante.value?.url) return seekYouTube(ms, lecture);
+        if (!videoCourante.value?.url && !videoCourante.value?.flux) return seekYouTube(ms, lecture);
         const el = video.value;
         if (!el) return;
         const go = () => { el.currentTime = ms / 1000; if (lecture) el.play().catch(() => {}); };
@@ -523,14 +548,17 @@ const Seance = {
       <div>
         <div v-if="videoCourante">
           <video v-if="videoCourante.url" ref="video" :src="videoCourante.url" controls preload="metadata" @timeupdate="maj" @seeked="maj"></video>
+          <video v-else-if="videoCourante.flux" ref="video" :key="videoCourante.id" controls preload="metadata" @timeupdate="maj" @seeked="maj"></video>
           <div v-else class="youtube"><div ref="ytBox"></div></div>
           <div class="doux petit">
             <span v-if="s.videos.length > 1">
               <select v-model="videoId"><option v-for="v in s.videos" :value="v.id">Partie {{ v.partie }}</option></select> ·
             </span>
-            Vidéo : {{ !videoCourante.url ? 'lue depuis YouTube (pas encore de copie sur la plateforme)'
+            Vidéo : {{ videoCourante.flux ? 'lue depuis Vodalys, le diffuseur de la collectivité'
+              : !videoCourante.url ? 'lue depuis YouTube (pas encore de copie sur la plateforme)'
               : videoCourante.origine === 'enregistrement' ? 'enregistrée en direct par la plateforme' : 'copie de la vidéo YouTube' }}
-            · <a :href="videoCourante.youtube" target="_blank" rel="noopener">page YouTube</a>
+            · <a v-if="videoCourante.page" :href="videoCourante.page" target="_blank" rel="noopener">page Vodalys</a>
+            <a v-else :href="videoCourante.youtube" target="_blank" rel="noopener">page YouTube</a>
             <span v-if="!videoCourante.transcription"> · pas encore de transcription</span>
           </div>
         </div>

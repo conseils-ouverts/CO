@@ -32,7 +32,7 @@ from ..outils.elus import elu_id
 from ..outils.pdf import alleger, open_pdf, page_text
 from ..outils.reseau import sha256_of
 from ..outils.textes import espaces
-from ..sources import adaptateurs, youtube
+from ..sources import adaptateurs, vodalys, youtube
 
 log = logging.getLogger(__name__)
 FICHIERS = {"ordre_du_jour": "ordre_du_jour.pdf", "pv": "pv.pdf", "compte_rendu": "compte_rendu.pdf"}
@@ -62,7 +62,8 @@ def trouver_seance(ctx: Contexte, s) -> adaptateurs.SeanceSource:
     ref = next((r for r in toutes if r.date == ctx.date), None)
     if ref is None:
         raise EtapeIgnoree(f"séance du {ctx.date} absente des sources de {c.nom}")
-    ref.extra["dates_seances"] = [r.date for r in toutes]     # suites de séance (youtube.jours_suite)
+    # Suites de séance (youtube.jours_suite) ; en texte, car ref est recopié dans le manifeste (JSON).
+    ref.extra["dates_seances"] = [r.date.isoformat() for r in toutes]
     return ref
 
 
@@ -152,15 +153,21 @@ def _videos(ctx: Contexte, ref, folder: Path, manifest: dict) -> list[dict]:
         refs = [youtube.VideoRef(v, "") for v in ref.extra["youtube_ids"]]
     elif ref.video_url and (m := YOUTUBE_ID.search(ref.video_url)):
         refs = [youtube.VideoRef(m.group(1), "")]
+    elif c.vodalys:
+        refs = [youtube.VideoRef(v.video_id, v.titre) for v in vodalys.seances_du(c.vodalys, ctx.date)]
     elif c.youtube:
         y = c.youtube
         refs = youtube.find_videos_chaine(ctx.date, y["chaine"], y["motif"],
                                           [y["onglet"]] if y.get("onglet") else None, cookies,
-                                          youtube.jours_suite(ctx.date, ref.extra.get("dates_seances") or []))
+                                          youtube.jours_suite(ctx.date, [date.fromisoformat(d) for d in ref.extra.get("dates_seances") or []]))
     else:
         refs = []
     out = []
     for v in refs:
+        if vodalys.est_vodalys(v.id):
+            if info := _info_vodalys(v.id, folder):
+                out.append({"id": v.id, "titre": info["titre"] or v.title, "source": "vodalys"})
+            continue
         try:
             youtube.download(v.id, folder, cookies, with_video=False)    # métadonnées et sous-titres
         except Exception as e:
@@ -169,6 +176,27 @@ def _videos(ctx: Contexte, ref, folder: Path, manifest: dict) -> list[dict]:
                 continue
         out.append({"id": v.id, "titre": v.title, "source": "youtube"})
     return out
+
+
+def _info_vodalys(vid: str, folder: Path) -> dict | None:
+    """Descripteur d'une vidéo Vodalys (titre, flux HLS, durée, chapitres), gardé dans video/<id>.info.json."""
+    path = folder / f"{vid}.info.json"
+    if path.exists():
+        return json.loads(path.read_text())
+    client, uid = vid.removeprefix(vodalys.PREFIXE).split("-", 1)
+    s = reseau.session()
+    try:
+        info = vodalys.descripteur(s, client, uid)
+    except Exception as e:
+        log.warning("Vidéo %s inaccessible (%s) : ignorée.", vid, e)
+        return None
+    if not info["flux"]:
+        log.warning("Vidéo %s : pas de flux à la demande chez Vodalys, ignorée.", vid)
+        return None
+    info |= {"source": "vodalys", "page": vodalys.page(vid), "duree_s": vodalys.duree(s, info["flux"])}
+    folder.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(info, ensure_ascii=False, indent=2))
+    return info
 
 
 CIVILITES = {"madame": "Mme", "monsieur": "M.", "mme": "Mme", "m.": "M.", "mr": "M."}
@@ -255,6 +283,13 @@ def importer(ctx: Contexte) -> str:
         for partie, v in enumerate(m.get("videos", []), 1):
             info_path = video_dir / f"{v['id']}.info.json"
             info = json.loads(info_path.read_text()) if info_path.exists() else {}
+            if v.get("source") == "vodalys":
+                db.upsert(conn, "video", {"youtube_id": v["id"]}, {
+                    "seance_id": seance_id, "titre": info.get("titre") or v["titre"], "partie": partie,
+                    "debut": None, "duree_s": info.get("duree_s"), "origine": "vodalys", "fichier": None,
+                    "flux": info.get("flux"),
+                })
+                continue
             start = youtube.broadcast_start(info) if info else None
             db.upsert(conn, "video", {"youtube_id": v["id"]}, {
                 "seance_id": seance_id, "titre": info.get("title") or v["titre"], "partie": partie,

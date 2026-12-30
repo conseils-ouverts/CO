@@ -202,8 +202,9 @@ CREATE TABLE IF NOT EXISTS video (
     debut       TEXT,                         -- début réel de la diffusion (AAAA-MM-JJTHH:MM:SS, heure de Paris)
     duree_s     INTEGER,
     fichier     TEXT,                         -- chemin relatif au dossier de données (NULL si non téléchargée)
-    origine     TEXT,                         -- « enregistrement » (veille) ou « youtube »
-    transcription TEXT                        -- « youtube » (sous-titres automatiques) ou « whisper-small »…
+    origine     TEXT,                         -- « enregistrement » (veille), « youtube » ou « vodalys »
+    transcription TEXT,                       -- « youtube » (sous-titres automatiques) ou « whisper-small »…
+    flux        TEXT                          -- liste HLS lue par le site (vidéos Vodalys, non copiées)
 );
 
 -- Sous-titres automatiques de YouTube, horodatés.

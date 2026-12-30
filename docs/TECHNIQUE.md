@@ -156,6 +156,17 @@ comme points d'ancrage (sous-titres YouTube : 49 %), avec les mêmes horodatages
 À lancer de préférence la nuit qui suit la séance, sur le serveur où se trouve
 l'enregistrement : `niveau 1 <date> --transcrire`.
 
+**Vidéos Vodalys** (Ville de Lille, Ville de Nantes : réglage `vodalys` de `collectivites.toml`,
+`sources/vodalys.py`). La page d'archives du client Vodalys donne les séances ; l'étape 1 garde le
+descripteur de la vidéo (`video/vodalys-<client>-<uid>.info.json` : flux HLS, durée, chapitres de
+Vodalys) et l'étape 2 l'inscrit (`video.origine = 'vodalys'`, `video.flux`). La vidéo n'est pas
+copiée : le site la lit depuis le flux de Vodalys (lecture HLS du navigateur, sinon hls.js de
+`front/vendor/`), ce qu'autorise la politique de sécurité d'Apache (`connect-src` : hébergeurs
+listés dans `vodalys.HOTES`, `media-src blob:`). Avec `--transcrire`, l'étape 4 télécharge la seule
+piste audio (≈ 60 Mo par heure ; flux complet chez vod.streamakaci.tv), la transcrit avec Whisper
+et l'efface ; le suivi automatique transcrit ainsi les nouvelles séances (≈ 0,3 fois la durée de la
+séance sur le serveur à 2 vCPU). Les séances de Nantes d'avant octobre 2024 ne sont pas sur Vodalys.
+
 ### Quand lancer quoi
 
 | Moment | Commande | Résultat |
@@ -643,9 +654,9 @@ n'est pas déjà connu, et deux référentiels :
 | Métropole de Lyon | `agora` (flux historique, `sources/agora.py`) | Agora, PDF | lecture complète : débats, scrutins, votes nominatifs | YouTube @GrandLyonTV, lives enregistrés |
 | Ville de Lyon | `webdelib` (Webdelib+ de Digitech) | portail, PDF | lecture générique | YouTube @villedelyon |
 | Métropole européenne de Lille | `mel` (données ouvertes, API OGC) | données ouvertes ; PDF refusés au serveur (403) : lien seul | pas de PV publié | YouTube @metropoledelille (directs) |
-| Ville de Lille | `lille` (pages de lille.fr) | listes en PDF (numéro, titre, résultat), pas de PDF par délibération | pas de PV récent | Vodalys, sans texte : aucune |
+| Ville de Lille | `lille` (pages de lille.fr) | listes en PDF (numéro, titre, résultat), pas de PDF par délibération | pas de PV récent | Vodalys (lue depuis son flux, transcrite par Whisper) |
 | Nantes Métropole | `arcade` (API publique du portail) | portail, PDF | lecture générique (« M. Nom : « … » ») | YouTube non répertoriée, trouvée dans l'article « L'essentiel du conseil » |
-| Ville de Nantes | `arcade` | portail, PDF | lecture générique (partie « Débats ») | Vodalys, sans texte : aucune |
+| Ville de Nantes | `arcade` | portail, PDF | lecture générique (partie « Débats ») | Vodalys depuis octobre 2024 (lue depuis son flux, transcrite par Whisper) |
 | Toulouse Métropole | `actes` (diffusion des actes) + données ouvertes (votes) | portail, PDF | lecture générique (« J-L. MOUDENC » seul sur sa ligne) | YouTube @Toulousefr |
 | Ville de Toulouse | `actes` + données ouvertes | portail, PDF | lecture par blocs « 4.2 » (numéro en fin de titre, débat qui précède) | YouTube @Toulousefr |
 

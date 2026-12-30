@@ -6,6 +6,7 @@ import sqlite3
 from fastapi import APIRouter, Depends, HTTPException, Query
 
 from traitement.etapes import etape_06_chapitrage as chapitrage
+from traitement.sources import vodalys
 
 from .base import collectivite, connexion, fichier_url, lien_document, row, rows, source_url
 
@@ -42,11 +43,15 @@ def liste(cid: int = Depends(collectivite), conn: sqlite3.Connection = Depends(c
 def detail(seance_id: int, conn: sqlite3.Connection = Depends(connexion)) -> dict:
     s = _seance(conn, seance_id)
     videos = rows(conn.execute("""
-        SELECT id, youtube_id, titre, partie, debut, duree_s, fichier, origine, transcription
+        SELECT id, youtube_id, titre, partie, debut, duree_s, fichier, origine, transcription, flux
         FROM video WHERE seance_id = ? ORDER BY partie""", (seance_id,)))
     for v in videos:
         v["url"] = fichier_url(v.pop("fichier"))
-        v["youtube"] = f"https://www.youtube.com/watch?v={v['youtube_id']}"
+        if v["origine"] == "vodalys":       # lue depuis le flux HLS de Vodalys (hls.js)
+            v["page"] = vodalys.page(v["youtube_id"])
+        else:
+            v["youtube"] = f"https://www.youtube.com/watch?v={v['youtube_id']}"
+            v.pop("flux")
 
     exact = chapitrage.is_exact(conn, seance_id)
     chapters = chapitrage.by_order(conn, seance_id) if exact else chapitrage.provisional(conn, seance_id)

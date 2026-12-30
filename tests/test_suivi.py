@@ -1,5 +1,6 @@
 """Suivi automatique des séances : choix des séances à traiter, fin d'un live, inscription du passage."""
 
+import dataclasses
 import os
 import time
 from datetime import date
@@ -43,8 +44,10 @@ def test_video_cherchee_quelques_semaines_seulement():
     assert suivi.raison(sans_video, ligne(), "e1", LYON, JOUR, AUJOURD_HUI) == "vidéo pas encore trouvée"
     tard = date.fromordinal(JOUR.toordinal() + suivi.VIDEO_JOURS + 1)
     assert suivi.raison(sans_video, ligne(), "e1", LYON, JOUR, tard) is None
-    # Ville de Lille : pas de vidéo YouTube, rien à chercher.
-    assert suivi.raison(sans_video, ligne(), "e1", LILLE_VILLE, JOUR, AUJOURD_HUI) is None
+    # Ville de Lille : vidéos chez Vodalys ; sans diffuseur connu, rien à chercher.
+    assert suivi.raison(sans_video, ligne(), "e1", LILLE_VILLE, JOUR, AUJOURD_HUI) == "vidéo pas encore trouvée"
+    sans_diffuseur = dataclasses.replace(LILLE_VILLE, vodalys="")
+    assert suivi.raison(sans_video, ligne(), "e1", sans_diffuseur, JOUR, AUJOURD_HUI) is None
     # Ville de Nantes : vidéos trouvées dans l'article « L'essentiel du conseil ».
     assert suivi.cherche_video(NANTES_VILLE)
 

@@ -122,8 +122,8 @@ def empreinte(*parts) -> str:
 
 
 def cherche_video(c: Collectivite) -> bool:
-    """La collectivité diffuse ses conseils sur YouTube (vidéo à chercher si elle manque)."""
-    return bool(c.historique or c.youtube or c.source.get("essentiel"))
+    """La collectivité diffuse ses conseils sur YouTube ou Vodalys (vidéo à chercher si elle manque)."""
+    return bool(c.historique or c.youtube or c.vodalys or c.source.get("essentiel"))
 
 
 def suivie(base: dict | None, suivi: dict | None) -> bool:
@@ -200,7 +200,8 @@ def candidats_generique(conn, c: Collectivite, s, cookies: Path | None = None) -
                         sorted((d.numero, d.url, d.resultat, d.statut) for d in delibs),
                         ref.video_url, sorted(ref.extra.get("youtube_ids") or []))
         if r := raison(base, suivi, emp, c, ref.date, aujourd_hui):
-            out.append(Candidat(c, ref.date, emp, 3, r))
+            # Vidéos Vodalys sans sous-titres : transcrites par Whisper (≈ 3 h pour une séance de 9 h).
+            out.append(Candidat(c, ref.date, emp, 3, r, {"transcrire": True} if c.vodalys else {}))
         elif ids := videos_suite(conn, c, ref.date, dates_seances, aujourd_hui, cookies):
             out.append(Candidat(c, ref.date, emp, 3, "suite de la séance en vidéo", {"video_ids": ids}))
     return out, erreurs

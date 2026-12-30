@@ -31,6 +31,7 @@ class Collectivite:
     depuis: str
     enregistrement: bool = False
     youtube: dict = field(default_factory=dict)
+    vodalys: str = ""                  # client Vodalys (vidéos des séances : sources/vodalys.py)
     source: dict = field(default_factory=dict)
 
     @property

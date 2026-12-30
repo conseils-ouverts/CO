@@ -15,6 +15,8 @@ import os
 import sqlite3
 from urllib.parse import quote
 
+from traitement.sources import vodalys
+
 from . import moteur
 from .base import lien_document, source_url
 
@@ -45,8 +47,11 @@ def fts(q: str | None, conn: sqlite3.Connection | None = None) -> str | None:
 
 
 def youtube(youtube_id: str | None, ms: int | None = None) -> str | None:
+    """Lien vers la vidéo (à l'instant dit sur YouTube ; page de la séance pour Vodalys)."""
     if not youtube_id:
         return None
+    if vodalys.est_vodalys(youtube_id):
+        return vodalys.page(youtube_id)
     return f"https://www.youtube.com/watch?v={youtube_id}" + (f"&t={ms // 1000}s" if ms else "")
 
 

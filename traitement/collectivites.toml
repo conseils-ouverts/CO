@@ -11,6 +11,8 @@
 #     lille          pages du site lille.fr (listes de délibérations et PV en PDF)
 #   avec ses réglages dans [collectivite.source] ;
 # - `youtube` : chaîne et motif du titre des vidéos des séances (facultatif) ;
+# - `vodalys` : client Vodalys dont la page d'archives donne les vidéos des séances (facultatif ; lues
+#   depuis le flux de Vodalys, transcrites par Whisper) ;
 # - `depuis` : première séance traitée (2020-07-01 : installation des conseils du mandat 2020-2026) ;
 # - `enregistrement` : enregistrement des lives par la veille (enregistrement/), Métropole de Lyon seule.
 # Puis saisir ses mandats et groupes officiels (groupes_officiels.toml) et ses maires ou présidents
@@ -76,6 +78,7 @@ logo = "logos/ville-lille.svg"
 couleur = "#c8102e"
 adaptateur = "lille"
 depuis = "2020-07-01"
+vodalys = "lille"
 
 [[collectivite]]
 id = 5
@@ -103,6 +106,7 @@ logo = "logos/ville-nantes.svg"
 couleur = "#ffd400"
 adaptateur = "arcade"
 depuis = "2020-07-01"
+vodalys = "nantes"
 source = { base = "https://leaa-citoyens.nantesmetropole.fr/", vue = "sessionsListingVDNCM", essentiel = "conseil-municipal", assemblee = "Conseil Municipal" }
 
 [[collectivite]]

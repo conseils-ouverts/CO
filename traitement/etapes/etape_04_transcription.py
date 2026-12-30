@@ -43,7 +43,7 @@ from pathlib import Path
 from ..flux import Contexte, EtapeIgnoree
 from ..outils import whisper
 from ..outils.textes import cle
-from ..sources import youtube
+from ..sources import vodalys, youtube
 
 TITRE = "Transcription (texte de la vidéo, repères, synchronisation)"
 log = logging.getLogger(__name__)
@@ -212,7 +212,8 @@ def reperes(conn: sqlite3.Connection, seance_id: int, words: list[Word]) -> int:
     return len(kept)
 
 
-def _video_words(ctx: Contexte, video_id: int, youtube_id: str, fichier: str | None) -> tuple[list[Word], list, str | None]:
+def _video_words(ctx: Contexte, video_id: int, youtube_id: str, fichier: str | None,
+                 flux: str | None = None) -> tuple[list[Word], list, str | None]:
     """(mots horodatés, lignes de sous-titres, origine) d'une vidéo, selon la meilleure source."""
     video_dir = ctx.dossier / "video"
     if subs := youtube.subtitles_file(video_dir, youtube_id):
@@ -226,6 +227,11 @@ def _video_words(ctx: Contexte, video_id: int, youtube_id: str, fichier: str | N
             log.warning("Transcription locale impossible : faster-whisper non installé (%s)", whisper.INSTALL_HINT)
         else:
             whisper.transcribe(ctx.settings.data_dir / fichier, cache)
+    if not cache.exists() and ctx.options.get("transcrire") and flux and vodalys.est_vodalys(youtube_id):
+        if not whisper.available():
+            log.warning("Transcription locale impossible : faster-whisper non installé (%s)", whisper.INSTALL_HINT)
+        else:
+            vodalys.transcrire(video_dir, youtube_id, flux)     # piste audio téléchargée puis effacée
     if cache.exists():
         segments = whisper.read(cache)
         lines = [(int(s["debut"] * 1000), int(s["fin"] * 1000), s["texte"]) for s in segments]
@@ -236,15 +242,16 @@ def _video_words(ctx: Contexte, video_id: int, youtube_id: str, fichier: str | N
 def executer(ctx: Contexte) -> str:
     seance_id = ctx.seance_id()
     conn = ctx.conn
-    videos = conn.execute("SELECT id, youtube_id, fichier FROM video WHERE seance_id = ? ORDER BY partie",
+    videos = conn.execute("SELECT id, youtube_id, fichier, flux FROM video WHERE seance_id = ? ORDER BY partie",
                           (seance_id,)).fetchall()
     if not videos:
         raise EtapeIgnoree("aucune vidéo pour cette séance")
     words: list[Word] = []
     n_lines, origins = 0, []
+    # Transcriptions (parfois des heures de Whisper) avant d'écrire : la base n'est pas verrouillée pendant ce temps.
+    textes = [(v, *_video_words(ctx, v["id"], v["youtube_id"], v["fichier"], v["flux"])) for v in videos]
     with conn:
-        for v in videos:
-            w, lines, origin = _video_words(ctx, v["id"], v["youtube_id"], v["fichier"])
+        for v, w, lines, origin in textes:
             conn.execute("DELETE FROM sous_titre WHERE video_id = ?", (v["id"],))
             conn.executemany("INSERT INTO sous_titre (video_id, debut_ms, fin_ms, texte) VALUES (?, ?, ?, ?)",
                              [(v["id"], *line) for line in lines])
