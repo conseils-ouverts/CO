@@ -9,6 +9,9 @@ Pour chaque collectivité (toutes par défaut), chaque séance du conseil publi�
 (niveau 3). Le classement par modèle de langue (python -m traitement.classement_llm) se lance à
 part, entre les étapes 4 et 5 ; puis l'étape 5 et les suivantes (traiter --depuis-etape 5).
 Une séance en erreur n'arrête pas le lot : le bilan final la signale.
+
+Les séances à venir sont suivies automatiquement (python -m traitement.suivi) ; ce module sert
+au rattrapage et aux retraitements.
 """
 
 import argparse

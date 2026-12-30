@@ -1,0 +1,17 @@
+[Unit]
+Description=Conseils ouverts : suivi des séances (nouvelles séances, délibérations, PV des 8 collectivités)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=debian
+WorkingDirectory=/home/debian/Sources/conseils-ouverts
+ExecStart=/home/debian/Sources/conseils-ouverts/.venv/bin/python -m traitement.suivi nuit
+# deno (sous-titres YouTube, yt-dlp-ejs) est dans le venv.
+Environment=PATH=/home/debian/Sources/conseils-ouverts/.venv/bin:/usr/local/bin:/usr/bin:/bin
+# Le site et la veille passent avant : traitement en arrière-plan.
+Nice=10
+IOSchedulingClass=best-effort
+IOSchedulingPriority=7
+NoNewPrivileges=true

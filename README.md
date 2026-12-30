@@ -24,8 +24,8 @@ propre instance : tout le code, du recueil des sources jusqu'au site.
    Métropole rend la vidéo privée quelques secondes après la fin.
 2. **Le flux de traitement** (`traitement/`) rassemble, pour une séance, les documents d'Agora,
    la vidéo et son texte, puis en tire la base SQLite : délibérations, débats, votes, chapitres
-   de la vidéo, moments clés. Il se lance à la main, à l'un des **trois niveaux** qui suivent le
-   rythme de publication de la Métropole :
+   de la vidéo, moments clés. Il passe par **trois niveaux** qui suivent le rythme de
+   publication de la Métropole :
 
    | Niveau | Quand | Ce qui arrive |
    |---|---|---|
@@ -33,7 +33,9 @@ propre instance : tout le code, du recueil des sources jusqu'au site.
    | 2 | 2 jours après environ | délibérations, compte-rendu |
    | 3 | plusieurs mois après | procès-verbal : débats, votes nominatifs |
 
-   Chaque niveau complète le précédent sans rien effacer.
+   Chaque niveau complète le précédent sans rien effacer. Sur le serveur, **le suivi
+   automatique** (`python -m traitement.suivi`) lance chaque niveau dès que la source publie,
+   pour les 8 collectivités ; les commandes à la main restent possibles.
 3. **La plateforme** (`api/`, `front/`) lit la base : site, API publique, serveur MCP.
 
 ## Installer
@@ -96,23 +98,23 @@ Puis réimporter : `traitement niveau 3 2024-06-24 --depuis classement`.
 1. **Avant la séance** : installer la veille ([enregistrement/README.md](enregistrement/README.md)),
    ajouter la date et l'heure dans `enregistrement/config.toml` (liste `seances`), redémarrer
    la veille et vérifier `veille --check`. Prévoir 1 Go de disque par heure de séance.
-2. **Le soir même** : vérifier l'enregistrement, puis lancer le niveau 1 avec la
-   transcription (la vidéo est déjà privée, donc sans sous-titres YouTube ; quelques heures
-   sur un petit serveur, à laisser tourner la nuit), suivie du résumé de la séance si le modèle
-   de langue est configuré (étape 10, quelques minutes) :
+2. **Ensuite, rien à faire** si le suivi automatique est en service
+   ([docs/TECHNIQUE.md](docs/TECHNIQUE.md#suivi-automatique)) : une demi-heure après la fin du
+   live, la séance passe au niveau 1 avec la transcription (environ 2 h sur le serveur) et son
+   résumé ; chaque nuit, le suivi regarde si les délibérations (niveau 2) ou le procès-verbal
+   (niveau 3) sont publiés. `python -m traitement.suivi etat` montre où en est chaque séance.
 
-   ```bash
-   veille-diag 2026-10-28
-   mkdir -p donnees/journaux
-   nohup .venv/bin/python -m traitement niveau 1 2026-10-28 --transcrire > donnees/journaux/2026-10-28.log 2>&1 &
-   ```
+À la main, sans le suivi :
 
-3. **Quand les délibérations sont publiées** (Agora, quelques jours après) : `traitement niveau 2 2026-10-28`,
-   puis le classement thématique.
-4. **Quand le procès-verbal est publié** (plusieurs mois après) : `traitement niveau 3 2026-10-28`.
+```bash
+veille-diag 2026-10-28
+mkdir -p donnees/journaux
+nohup .venv/bin/python -m traitement niveau 1 2026-10-28 --transcrire > donnees/journaux/2026-10-28.log 2>&1 &
+```
 
-Si le site tourne en service, le redémarrer après chaque niveau pour qu'il affiche la séance à
-jour : `sudo systemctl restart conseils-ouverts`.
+puis `traitement niveau 2 2026-10-28` quand les délibérations sont publiées (Agora, quelques
+jours après), précédé du classement thématique, et `traitement niveau 3 2026-10-28` quand le
+procès-verbal l'est (plusieurs mois après).
 
 ## Mettre en ligne
 

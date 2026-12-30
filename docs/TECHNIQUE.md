@@ -168,6 +168,9 @@ l'enregistrement : `niveau 1 <date> --transcrire`.
 | Poids des moments ajustés | `etape moments <date>` | moments crousti recalculés |
 | Seuils d'impact ajustés | `etape moments_cles <date>` | moments clés recalculés (presse en cache le jour même) |
 
+Sur le serveur, le [suivi automatique](#suivi-automatique) lance ces commandes lui-même ; le
+tableau sert pour un traitement à la main ou un nouvel essai.
+
 `etat <date>` affiche le niveau atteint, la dernière exécution de chaque étape et signale
 celles qui sont antérieures à une étape précédente relancée depuis.
 
@@ -395,6 +398,7 @@ qui ne nomment pas le site (adresse IP nue). Fichiers de [`deploy/`](../deploy/)
 | `conseils-ouverts-audience.service`, `liwan.toml` | [mesure d'audience](#mesure-daudience) | `/etc/systemd/system/` (`liwan.toml` reste dans le dépôt) |
 | `conseils-ouverts-deploiement.{service,timer}`, `deployer.sh` | [déploiement continu](#déploiement-continu) | `/etc/systemd/system/` |
 | `conseils-ouverts-sauvegarde.{service,timer}`, `sauvegarde.sh` | [sauvegardes](#sauvegardes) | `/etc/systemd/system/` |
+| `conseils-ouverts-suivi{,-direct}.{service,timer}` | [suivi automatique](#suivi-automatique) | `/etc/systemd/system/` |
 
 Installation d'un serveur neuf (Debian 13), une fois le DNS pointé (`A` du domaine et de `www`) :
 
@@ -406,7 +410,8 @@ cd ~/Sources/conseils-ouverts && python3 -m venv .venv
 .venv/bin/pip install -r requirements.txt -r enregistrement/requirements.txt -r requirements-transcription.txt
 chmod 711 ~                                   # Apache doit traverser le dossier personnel pour /fichiers/
 sudo cp deploy/*.service deploy/*.timer /etc/systemd/system/ && sudo systemctl daemon-reload
-sudo systemctl enable --now conseils-ouverts conseils-ouverts-deploiement.timer conseils-ouverts-sauvegarde.timer
+sudo systemctl enable --now conseils-ouverts conseils-ouverts-deploiement.timer conseils-ouverts-sauvegarde.timer \
+    conseils-ouverts-suivi.timer conseils-ouverts-suivi-direct.timer
 sudo a2enmod proxy proxy_http headers ssl http2 alias
 sudo a2dissite 000-default && sudo systemctl reload apache2
 sudo certbot certonly --apache -d conseils-ouverts.org -d www.conseils-ouverts.org
@@ -455,6 +460,56 @@ git reset -q origin/main && git status --short     # différences entre le serve
 git reset -q --hard origin/main                    # puis aligner le serveur sur le dépôt
 sudo systemctl enable --now conseils-ouverts-deploiement.timer
 ```
+
+### Suivi automatique
+
+Les séances des 8 collectivités passent en ligne sans intervention, niveau par niveau
+([`traitement/suivi.py`](../traitement/suivi.py)) :
+
+| Unité | Quand | Ce qu'elle fait |
+|---|---|---|
+| `conseils-ouverts-suivi.timer` | chaque nuit à 2 h | `suivi nuit` : séances publiées par chaque source depuis 12 mois ; celles qui ont changé (nouvelle séance, délibérations, CR, PV, vidéo) sont traitées |
+| `conseils-ouverts-suivi-direct.timer` | toutes les 15 min | `suivi direct` : un live de la Métropole de Lyon enregistré par la veille est terminé (plus de yt-dlp en cours, fichier intact depuis 30 min, jour de conseil) → niveau 1 avec Whisper |
+
+Une séance retenue suit l'enchaînement des traitements à la main : étapes 1 à 4, classement par
+le modèle de langue (cette séance seulement ; refait si de nouvelles délibérations sont arrivées),
+étapes 5 à 11, presse au ralenti. Métropole de Lyon : le niveau suit Agora (PV → 3,
+délibérations → 2, sinon 1). Autres collectivités : niveau 3, tout ce qui est publié.
+
+- **Ce qui a changé** : la table `suivi` garde une empreinte des sources de chaque séance
+  (documents, délibérations et leur résultat, vidéo). Rien de neuf : la séance n'est pas
+  retraitée. Une séance sans vidéo est recherchée sur YouTube chaque nuit pendant 3 semaines.
+- **Fin du suivi** : séance au niveau 3, ou vieille de plus de 12 mois (MEL, sans PV lisible,
+  reste suivie jusque-là).
+- **Erreurs** : une séance en erreur est retentée chaque nuit, 5 fois au plus tant que sa source
+  ne change pas. Une source illisible n'arrête pas les autres.
+- **Verrou** `donnees/.suivi.lock` : un seul passage à la fois ; celui de nuit attend jusqu'à 6 h
+  la fin d'une transcription lancée par le mode direct. Les traitements lancés à la main ne le
+  prennent pas : éviter de les faire tourner pendant un passage.
+- **Notifications ntfy** (facultatives) : une par séance mise en ligne ou passée au niveau
+  supérieur (avec le lien), une au premier échec et une à l'abandon. Adresse dans
+  `~/.config/conseils-ouverts/suivi.env` (droits 600) : `NTFY_URL=https://ntfy.sh/<sujet difficile à deviner>`.
+  Avec `NTFY_EMAIL=<adresse>` en plus, ntfy envoie aussi chaque notification par e-mail (ntfy.sh
+  limite le nombre d'e-mails par jour : suffisant pour quelques séances par mois).
+- **Journal** : `donnees/journaux/suivi-AAAA-MM.log` (et `journalctl -u conseils-ouverts-suivi`).
+
+```bash
+python -m traitement.suivi nuit --simulation     # ce qui serait traité, sans rien traiter
+python -m traitement.suivi etat                  # séances suivies : niveau, dernier passage, erreurs
+python -m traitement.suivi initialiser           # mise en service : état actuel des sources pris comme point de départ
+```
+
+Mise en service sur le serveur (après un rattrapage en cours, pour ne pas écrire à deux dans la base) :
+
+```bash
+.venv/bin/python -m traitement.suivi initialiser
+sudo cp deploy/conseils-ouverts-suivi*.{service,timer} /etc/systemd/system/ && sudo systemctl daemon-reload
+sudo systemctl enable --now conseils-ouverts-suivi.timer conseils-ouverts-suivi-direct.timer
+```
+
+Le calendrier de la veille (`seances` de `enregistrement/config.toml`) reste à tenir à la main :
+il règle la fréquence de surveillance du live et confirme au mode direct qu'un enregistrement
+est bien celui d'un conseil (l'index d'Agora aussi).
 
 ### Sauvegardes
 

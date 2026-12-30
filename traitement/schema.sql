@@ -312,6 +312,22 @@ CREATE TABLE IF NOT EXISTS journal (
     niveau    INTEGER                         -- niveau de publication demandé (1, 2 ou 3)
 );
 
+-- Suivi automatique des séances (python -m traitement.suivi) : ce que les sources publiaient au
+-- dernier passage, pour ne retraiter une séance que lorsqu'elle a changé.
+CREATE TABLE IF NOT EXISTS suivi (
+    collectivite_id INTEGER NOT NULL,
+    instance        TEXT NOT NULL,
+    date            TEXT NOT NULL,
+    empreinte       TEXT,                     -- sources au dernier passage (documents, délibérations, vidéo)
+    niveau          INTEGER,                  -- niveau de publication atteint après ce passage
+    enregistrements TEXT,                     -- JSON : enregistrements de la veille déjà traités
+    statut          TEXT NOT NULL CHECK (statut IN ('ok', 'erreur', 'initialise')),
+    message         TEXT,
+    echecs          INTEGER NOT NULL DEFAULT 0,   -- passages en erreur d'affilée
+    dernier_passage TEXT NOT NULL,
+    PRIMARY KEY (collectivite_id, instance, date)
+);
+
 -- Repères dans la vidéo tirés de la transcription (sans le PV) : annonce d'un dossier, d'une
 -- prise de parole, d'un résultat de vote. Chapitres provisoires des niveaux 1 et 2.
 CREATE TABLE IF NOT EXISTS repere (

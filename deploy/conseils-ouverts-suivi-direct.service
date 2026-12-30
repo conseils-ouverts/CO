@@ -1,0 +1,16 @@
+[Unit]
+Description=Conseils ouverts : live de la Métropole de Lyon terminé → niveau 1 (transcription Whisper)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=debian
+WorkingDirectory=/home/debian/Sources/conseils-ouverts
+# Ne fait rien (et n'écrit rien au journal) tant que la veille n'a pas fini un enregistrement.
+ExecStart=/home/debian/Sources/conseils-ouverts/.venv/bin/python -m traitement.suivi direct
+Environment=PATH=/home/debian/Sources/conseils-ouverts/.venv/bin:/usr/local/bin:/usr/bin:/bin
+Nice=10
+IOSchedulingClass=best-effort
+IOSchedulingPriority=7
+NoNewPrivileges=true
