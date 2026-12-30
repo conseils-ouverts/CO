@@ -7,7 +7,7 @@ import re
 import subprocess
 import sys
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -116,24 +116,44 @@ def _rang_partie(title: str) -> int:
     return next((n for mot, n in ORDINAUX.items() if re.search(rf"\b{mot} partie\b", k)), 9)
 
 
+SUITE_JOURS = 10        # une séance interrompue peut reprendre quelques jours plus tard (Ville de Lyon, 02/10/2026)
+
+
+def jours_suite(day: date, dates_seances, aujourd_hui: date | None = None) -> list[date]:
+    """Jours où la séance a pu se poursuivre : les SUITE_JOURS jours qui la suivent, avant la séance
+    suivante et jusqu'à aujourd'hui. Le conseil de la Ville de Lyon du 24/09/2026, interrompu, a repris le
+    02/10 : le portail ne connaît que la séance du 24/09, la chaîne YouTube a une vidéo par jour."""
+    aujourd_hui = aujourd_hui or date.today()
+    suivantes = [d for d in dates_seances if d > day]
+    limite = min([day + timedelta(days=SUITE_JOURS + 1), *suivantes])
+    return [d for k in range(1, SUITE_JOURS + 1) if (d := day + timedelta(days=k)) < limite and d <= aujourd_hui]
+
+
 def find_videos_chaine(day: date, chaine: str, motif: str, onglets: list[str] | None = None,
-                       cookies: Path | None = None) -> list[VideoRef]:
+                       cookies: Path | None = None, suites: list[date] = ()) -> list[VideoRef]:
     """Vidéos d'une séance sur la chaîne d'une collectivité : titre conforme au motif (expression
-    rationnelle, casse et accents ignorés) et mentionnant la date, d'au moins 30 minutes.
+    rationnelle, casse et accents ignorés) et mentionnant la date, d'au moins 30 minutes ; puis celles
+    des jours où la séance s'est poursuivie (`suites`, voir jours_suite).
     Si une vidéo intégrale existe à côté des parties d'un direct, l'intégrale est préférée."""
     motif_re = re.compile(motif, re.I)          # motif sans accents, appliqué au titre normalisé
-    found: dict[str, dict] = {}
+    jours = [day, *suites]
+    found: dict[str, tuple[int, dict]] = {}
     for onglet in onglets or ["videos", "streams"]:
         for e in _liste(f"https://www.youtube.com/{chaine}/{onglet}", cookies):
             title = e.get("title") or ""
-            if motif_re.search(cle(title)) and _mentionne(title, day) and (e.get("duration") or 0) >= DUREE_MIN_S:
-                found.setdefault(e["id"], e)
-    videos = list(found.values())
-    integrales = [v for v in videos if not re.search(r"partie|en direct|\blive\b", cle(v.get("title") or ""))]
-    if integrales:
-        videos = integrales
-    videos.sort(key=lambda v: (_rang_partie(v.get("title") or ""), v.get("title")))
-    return [VideoRef(v["id"], v.get("title") or "") for v in videos]
+            if not motif_re.search(cle(title)) or (e.get("duration") or 0) < DUREE_MIN_S:
+                continue
+            if (rang := next((k for k, j in enumerate(jours) if _mentionne(title, j)), None)) is not None:
+                found.setdefault(e["id"], (rang, e))
+    out = []
+    for rang in range(len(jours)):
+        videos = [e for r, e in found.values() if r == rang]
+        integrales = [v for v in videos if not re.search(r"partie|en direct|\blive\b", cle(v.get("title") or ""))]
+        if integrales:
+            videos = integrales
+        videos.sort(key=lambda v: (_rang_partie(v.get("title") or ""), v.get("title")))
+        out += [VideoRef(v["id"], v.get("title") or "") for v in videos]
+    return out
 
 
 def video_info(video_id: str, cookies: Path | None = None) -> dict:

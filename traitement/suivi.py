@@ -62,7 +62,7 @@ from .etapes.etape_05_classement import nom_fichier
 from .outils import collectivites, db, llm, reseau
 from .outils.collectivites import Collectivite
 from .outils.config import ROOT, Settings
-from .sources import adaptateurs, agora
+from .sources import adaptateurs, agora, youtube
 
 log = logging.getLogger("traitement.suivi")
 
@@ -154,13 +154,37 @@ def _fenetre(c: Collectivite, aujourd_hui: date) -> date:
     return max(date.fromisoformat(c.depuis), aujourd_hui - timedelta(days=SUIVI_JOURS))
 
 
-def candidats_generique(conn, c: Collectivite, s) -> tuple[list[Candidat], list[str]]:
+def videos_suite(conn, c: Collectivite, jour: date, dates_seances: list[date], aujourd_hui: date,
+                 cookies: Path | None = None) -> list[str] | None:
+    """Vidéos de la séance si la chaîne en a une nouvelle d'un jour où elle s'est poursuivie
+    (youtube.jours_suite), séance déjà en ligne ; None sinon."""
+    if not c.youtube or not 0 < (aujourd_hui - jour).days <= youtube.SUITE_JOURS:
+        return None
+    suites = youtube.jours_suite(jour, dates_seances, aujourd_hui)
+    if not suites:
+        return None
+    connues = [v for (v,) in conn.execute("""
+        SELECT v.youtube_id FROM video v JOIN seance s ON s.id = v.seance_id
+        WHERE s.collectivite_id = ? AND s.instance = ? AND s.date = ? ORDER BY v.partie""",
+                                          (c.id, INSTANCE, jour.isoformat()))]
+    if not connues:
+        return None             # pas encore de vidéo : l'étape 1 cherchera aussi les suites
+    y = c.youtube
+    ids = [v.id for v in youtube.find_videos_chaine(jour, y["chaine"], y["motif"],
+                                                     [y["onglet"]] if y.get("onglet") else None, cookies, suites)]
+    nouvelles = [v for v in ids if v not in connues]
+    return connues + nouvelles if nouvelles else None
+
+
+def candidats_generique(conn, c: Collectivite, s, cookies: Path | None = None) -> tuple[list[Candidat], list[str]]:
     """Séances d'une collectivité lue par un adaptateur (traitement/sources/adaptateurs/)."""
     module = adaptateurs.module(c.adaptateur)
     aujourd_hui = date.today()
     debut = _fenetre(c, aujourd_hui)
     out, erreurs = [], []
-    for ref in module.seances(c, s):
+    refs = module.seances(c, s)
+    dates_seances = [r.date for r in refs]
+    for ref in refs:
         if not debut <= ref.date < aujourd_hui:
             continue
         base, suivi = etat_base(conn, c, ref.date), ligne_suivi(conn, c, ref.date)
@@ -177,6 +201,8 @@ def candidats_generique(conn, c: Collectivite, s) -> tuple[list[Candidat], list[
                         ref.video_url, sorted(ref.extra.get("youtube_ids") or []))
         if r := raison(base, suivi, emp, c, ref.date, aujourd_hui):
             out.append(Candidat(c, ref.date, emp, 3, r))
+        elif ids := videos_suite(conn, c, ref.date, dates_seances, aujourd_hui, cookies):
+            out.append(Candidat(c, ref.date, emp, 3, "suite de la séance en vidéo", {"video_ids": ids}))
     return out, erreurs
 
 
@@ -459,12 +485,12 @@ def verrou(settings: Settings, attente_s: float):
             time.sleep(min(60, max(1, fin - time.monotonic())))
 
 
-def lister(conn, choisies: list[Collectivite]) -> tuple[list[Candidat], list[str]]:
+def lister(conn, choisies: list[Collectivite], cookies: Path | None = None) -> tuple[list[Candidat], list[str]]:
     s = reseau.session()
     candidats, erreurs = [], []
     for c in choisies:
         try:
-            cands, errs = (candidats_lyon if c.historique else candidats_generique)(conn, c, s)
+            cands, errs = candidats_lyon(conn, c, s) if c.historique else candidats_generique(conn, c, s, cookies)
         except Exception as e:
             log.exception("%s : liste des séances illisible", c.nom)
             erreurs.append(f"{c.nom} : liste des séances illisible ({type(e).__name__} : {e})")
@@ -582,7 +608,7 @@ def main() -> int:
             choisies = ([collectivites.par_slug(s) for s in args.collectivite] if args.collectivite
                         else collectivites.toutes())
             log.info("Suivi : %s", ", ".join(c.slug for c in choisies))
-            candidats, erreurs = lister(conn, choisies)
+            candidats, erreurs = lister(conn, choisies, settings.cookies)
         if args.commande == "initialiser":
             print(f"{initialiser(conn, candidats)} séance(s) relevée(s) comme point de départ")
             return 0

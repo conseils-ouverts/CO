@@ -58,9 +58,11 @@ def texte_word(path: Path) -> str | None:
 def trouver_seance(ctx: Contexte, s) -> adaptateurs.SeanceSource:
     c = ctx.collectivite
     module = adaptateurs.module(c.adaptateur)
-    ref = next((r for r in module.seances(c, s) if r.date == ctx.date), None)
+    toutes = module.seances(c, s)
+    ref = next((r for r in toutes if r.date == ctx.date), None)
     if ref is None:
         raise EtapeIgnoree(f"séance du {ctx.date} absente des sources de {c.nom}")
+    ref.extra["dates_seances"] = [r.date for r in toutes]     # suites de séance (youtube.jours_suite)
     return ref
 
 
@@ -153,7 +155,8 @@ def _videos(ctx: Contexte, ref, folder: Path, manifest: dict) -> list[dict]:
     elif c.youtube:
         y = c.youtube
         refs = youtube.find_videos_chaine(ctx.date, y["chaine"], y["motif"],
-                                          [y["onglet"]] if y.get("onglet") else None, cookies)
+                                          [y["onglet"]] if y.get("onglet") else None, cookies,
+                                          youtube.jours_suite(ctx.date, ref.extra.get("dates_seances") or []))
     else:
         refs = []
     out = []

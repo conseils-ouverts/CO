@@ -153,3 +153,25 @@ def test_notification_sans_email_si_refuse(monkeypatch):
     monkeypatch.setattr(suivi._ntfy, "open", urlopen)
     suivi.prevenir("Titre", "Message")
     assert len(envois) == 2 and "email=" not in envois[1]
+
+
+def test_jours_suite():
+    from traitement.sources import youtube
+    j = date(2026, 9, 24)
+    # La séance suivante (19/11) est loin : les 10 jours qui suivent, jusqu'à aujourd'hui.
+    assert youtube.jours_suite(j, [j, date(2026, 11, 19)], date(2026, 10, 3))[-1] == date(2026, 10, 3)
+    assert len(youtube.jours_suite(j, [j, date(2026, 11, 19)], date(2026, 12, 1))) == 10
+    # Une séance quatre jours après : seulement les trois jours entre les deux.
+    assert youtube.jours_suite(j, [date(2026, 9, 28)], date(2026, 12, 1)) == [
+        date(2026, 9, 25), date(2026, 9, 26), date(2026, 9, 27)]
+
+
+def test_videos_de_la_suite(monkeypatch):
+    from traitement.sources import youtube
+    entrees = [{"id": "LJMYNLoKXvQ", "title": "Conseil municipal du 02/10/2026 - Ville de Lyon", "duration": 9000},
+               {"id": "JSV-Dn5o8ug", "title": "Conseil municipal du 24/09/2026 - Ville de Lyon", "duration": 30000},
+               {"id": "autre000000", "title": "Conseil municipal du 19/11/2026 - Ville de Lyon", "duration": 30000}]
+    monkeypatch.setattr(youtube, "_liste", lambda url, cookies: entrees)
+    suites = youtube.jours_suite(date(2026, 9, 24), [date(2026, 11, 19)], date(2026, 12, 1))
+    refs = youtube.find_videos_chaine(date(2026, 9, 24), "@villedelyon", "conseil municipal", ["streams"], None, suites)
+    assert [r.id for r in refs] == ["JSV-Dn5o8ug", "LJMYNLoKXvQ"]
